@@ -96,3 +96,67 @@
   {% endif %}
 </section>
 {% endif %}
+{% set flow = section.new_user_flow %}
+{% macro partly(period, days) %}
+{% if period.length < days %}
+<p class="caution">The export starts on {{ flow.export_start | long_day }}, so this covers {{ period.length }} of {{ days }} days.</p>
+{% endif %}
+{% endmacro %}
+{% if flow is failure %}
+{{ failed(flow) }}
+{%- elif flow %}
+{% set first = flow.first_session %}
+<section class="card wide flow">
+  <header><h3>A new user's first session{% if first and first.users %}<span class="sub">{{ first.users | count }} new {{ "user" if first.users == 1 else "users" }}, first four steps</span>{% endif %}</h3>{% if first %}<span class="sub">{{ first.period.label() }}</span>{% endif %}</header>
+  <p class="ask">What do new users do, and where do they leave?</p>
+  {% if not first %}
+  <p class="muted">The export has no data yet.</p>
+  {% else %}
+  {{- partly(first.period, first_session_days) }}
+  {% if first.users %}
+  {% set drawing = sankey(first) %}
+  <svg viewBox="0 0 {{ drawing.width }} {{ drawing.height }}" role="img" aria-label="New users' first four steps">
+    {% for x, head in drawing.heads %}
+    <text class="head" x="{{ x }}" y="14">{{ head }}</text>
+    {% endfor %}
+    {% for ribbon in drawing.ribbons %}
+    <path d="{{ ribbon.path }}" fill="{{ ORANGE if ribbon.left else BLUE }}" fill-opacity=".2"><title>{{ ribbon.title }}</title></path>
+    {% endfor %}
+    {% for node in drawing.nodes %}
+    <rect x="{{ node.x }}" y="{{ node.y }}" width="12" height="{{ node.bar_height }}" rx="2" fill="{{ ORANGE if node.left else BLUE }}"><title>{{ node.title }}</title></rect>
+    {% endfor %}
+    {% for node in drawing.nodes %}
+    <text class="label" x="{{ node.label_x }}" y="{{ node.label_y }}">{{ node.label }} <tspan>{{ node.percent }}</tspan></text>
+    {% endfor %}
+  </svg>
+  {% else %}
+  <p class="muted">No new users in these days.</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% set gone = flow.last_steps %}
+<section class="card">
+  <header><h3>The last thing they did<span class="sub">new users who never came back</span></h3>{% if gone %}<span class="sub">{{ gone.period.label() }}</span>{% endif %}</header>
+  <p class="ask">Where do people get stuck?</p>
+  {% if not flow.export_start %}
+  <p class="muted">The export has no data yet.</p>
+  {% elif not gone %}
+  <p class="muted">Nobody's 14 days are over yet. This shows once the export reaches {{ flow.shows_from | long_day }}.</p>
+  {% else %}
+  {{- partly(gone.period, last_steps_days) }}
+  {% if gone.bars %}
+  {% set widest = gone.bars[0][1] %}
+  <div class="hbars gone">
+  {% for label, users in gone.bars %}
+    <div class="hb"><span class="hl">{{ label }}</span><span class="ht"><span class="hf" style="width:{{ (users / widest * 100) | round(1) }}%"></span></span><span class="hv"><b>{{ (users / gone.never_back * 100) | whole_percent }}</b></span></div>
+  {% endfor %}
+  </div>
+  <p class="footnote">{{ gone.never_back | count }} of {{ gone.new_users | count }} new users had no new session in the 14 days after their first one.</p>
+  {% elif gone.new_users %}
+  <p class="muted">All {{ gone.new_users | count }} new users came back.</p>
+  {% else %}
+  <p class="muted">No new users in these days.</p>
+  {% endif %}
+  {% endif %}
+</section>
+{% endif %}

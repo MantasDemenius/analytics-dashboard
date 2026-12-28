@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import Enum
 
 from weekly_report.periods import TREND_PERIODS, Coverage, Period
@@ -402,6 +402,80 @@ class Choices:
     period: Period
 
 
+BACK_DAYS = 14
+
+
+@dataclass(frozen=True)
+class Step:
+    """A configured step somebody took, `kind` being its place in the config, and `count` the
+    number its event carried, when the config names one."""
+
+    kind: int
+    count: int | None = None
+
+
+@dataclass(frozen=True)
+class NewUser:
+    """What one new user did, with nothing that says who: the day of their first open, how many
+    days later their next session began, the first session's length and its steps in order.
+
+    `back_day` is 0 for a later session on the same day and None for no later session."""
+
+    first_day: date
+    back_day: int | None
+    seconds: int
+    steps: tuple[Step, ...] = ()
+
+    @property
+    def came_back(self) -> bool:
+        return self.back_day is not None and self.back_day <= BACK_DAYS
+
+
+@dataclass(frozen=True)
+class Link:
+    """Users going from the node of `source` in `column` to that of `target` in the next one."""
+
+    column: int
+    source: str | None
+    target: str | None
+    users: int
+
+
+@dataclass(frozen=True)
+class FirstSession:
+    period: Period
+    users: int
+    links: tuple[Link, ...]
+
+
+@dataclass(frozen=True)
+class LastSteps:
+    """Of `new_users` first seen in `period`, the `never_back` who did not return, counted in
+    `bars` by the last thing they did."""
+
+    period: Period
+    new_users: int
+    never_back: int
+    bars: tuple[tuple[str, int], ...]
+
+
+@dataclass(frozen=True)
+class NewUserFlow:
+    """The charts from the export. Everything is None while the export has no data, and
+    `last_steps` also while nobody's days to come back are over."""
+
+    first_session: FirstSession | None = None
+    last_steps: LastSteps | None = None
+    export_start: date | None = None
+
+    @property
+    def shows_from(self) -> date | None:
+        """The first day of data with which `last_steps` shows."""
+        if self.export_start is None:
+            return None
+        return self.export_start + timedelta(days=BACK_DAYS + 1)
+
+
 @dataclass(frozen=True)
 class Analytics:
     """Who uses the app, how long, and whether new users come back.
@@ -430,6 +504,7 @@ class Analytics:
     screens: Shares | Failure | None = None
     searches: SearchMisses | Failure | None = None
     choices: Choices | Failure | None = None
+    new_user_flow: NewUserFlow | Failure | None = None
 
     def failures(self) -> list[Failure]:
         charts = (
@@ -438,6 +513,7 @@ class Analytics:
             self.screens,
             self.searches,
             self.choices,
+            self.new_user_flow,
         )
         return [chart for chart in charts if isinstance(chart, Failure)]
 

@@ -98,7 +98,7 @@ weekly report covering every app, built so later apps plug in through config.
 | Crashlytics | crash free users %, **every issue** (not a top N), new and regressed issues called out | Crashlytics REST API (`firebasecrashlytics` `v1alpha`), read with a service account. See "Crashlytics source" below |
 | Feedback | count and **full text of every new report**, both kinds (bug and feedback) | The app's Firestore feedback collection, read with a service account (client rules allow no reads) |
 | AdMob | how the ads are doing: earnings, impressions, eCPM, **per ad unit**, plus earnings growth over time | AdMob API. Needs a one time OAuth login as the author; AdMob does not accept service accounts |
-| Analytics (phase 2) | active and new users, retention, minutes per user, funnels, feature usage, time per screen, empty searches, counts by parameter; a new user's first session still to come | GA4 Data API. See "Google Analytics" below |
+| Analytics (phase 2) | active and new users, retention, minutes per user, funnels, feature usage, time per screen, empty searches, counts by parameter, a new user's first session and last step | GA4 Data API and the BigQuery export. See "Google Analytics" below |
 
 Not wanted: % of users on the latest version.
 
@@ -311,7 +311,8 @@ All of it is walked through by `scripts/setup_app.sh <app>`.
   AdMob as a Reporter was tried and failed: AdMob refused the email as "already associated with an
   AdSense account", since a Google account can belong to only one AdSense or AdMob account.
 - GA4: the service account is a Viewer on the property, and the project has the Google Analytics Data
-  API enabled.
+  API enabled. For the export charts it also has BigQuery Job User on the project and BigQuery
+  Data Viewer on the export's dataset, and the BigQuery API is enabled.
 
 ## AdMob report
 
@@ -409,6 +410,33 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
   week to week. Other values are summed as Other, in grey. Values with the same label add up.
 - Each of these charts is one report. Custom parameters and user properties must be registered as
   custom dimensions in Analytics first.
+
+### New users, from the BigQuery export
+
+Built 2026-12-28 (`sources/analytics_export.py`, `sankey.py`). `scripts/check_export_query.py`
+compares the query with a separate calculation in Python on Google's public Firebase sample.
+
+- **Why the export:** the Data API cannot follow one person through their first session.
+- **Config:** `[analytics.export]` and `[[analytics.steps]]`, both or neither. Steps sharing a name
+  are one step in the first session chart and stay apart in "last thing they did".
+- **One row per new user, with nothing that says who.** First day, days until the next session, the
+  first session's seconds and its configured steps with an optional number each. No ID, device,
+  country or time of day is selected.
+- **New user:** has a first open in the days read, without `update_with_analytics` = 1 (Google's help
+  writes `updated_with_analytics`, so both are accepted). A reinstall counts as new.
+- **Session:** ends after 30 minutes without an event. The public sample has no `ga_session_id`.
+  Automatic events that fire after someone has left neither extend a session nor count.
+- **Came back:** a later `session_start` at most 14 table days after the first day. A second session
+  on the same day counts.
+- **Order:** by event time, then bundle number, event name, step and count.
+- **Days are the export's table days**, the property's own, as in the rest of the section. The charts
+  end with the newest table in the report's range, as Google publishes a table a day or two late.
+- **No dataset or no table is not an error:** both cards say there is no data yet. Any other error
+  costs these two cards only.
+- **Windows:** first session, new users of 28 days. Last step, 35 days of new users whose 14 days are
+  over. A window the export does not fill says so.
+- **Drawing:** every percent is of all new users. Nobody who did a fourth step is shown leaving. The
+  SVG is laid out in Python and written by the template.
 
 ## Report layout
 
@@ -557,9 +585,11 @@ src/weekly_report/
     feedback.py      Firestore user feedback
     admob.py         AdMob network reports
     analytics.py     Google Analytics users, retention, funnels and what people do
+    analytics_export.py  new users' first sessions, from the BigQuery export
   formatting.py      how numbers and changes are written, and the texts that stand in
   headlines.py       Headline, the CARDS, GLANCE and SECTIONS registries, cells and figures
   charts.py          Chart.js configurations as plain dicts
+  sankey.py          the first session flow laid out as SVG shapes
   render.py          Jinja2 template to one HTML file, Chart.js inlined, and the text summary
   pdf.py             headless Chrome, then a page count check
   mail.py            Gmail send

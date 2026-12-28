@@ -47,6 +47,10 @@ def short_day(day: date) -> str:
     return f"{day.day} {day:%b}"
 
 
+def long_day(day: date) -> str:
+    return f"{day.day} {day:%b %Y}"
+
+
 def period_of(days: int) -> str:
     if days == 7:
         return "week"

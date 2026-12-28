@@ -2,14 +2,16 @@ import unittest
 from dataclasses import replace
 from datetime import date, timedelta
 
-from test_analytics import TODAY, WEEK, FakeProperty, day, row
+from test_analytics import TODAY, WEEK, FakeProperty, build, day, row
 
 from weekly_report.config import (
     AnalyticsConfig,
     ChoicesConfig,
+    ExportConfig,
     FeatureConfig,
     FeaturesConfig,
     FunnelConfig,
+    PathStepConfig,
     ScreenGroupConfig,
     ScreensConfig,
     SearchesConfig,
@@ -18,6 +20,7 @@ from weekly_report.config import (
 from weekly_report.model import Failure, FunnelStep, Metric, Share
 from weekly_report.periods import Coverage, Period
 from weekly_report.sources import analytics
+from weekly_report.sources.analytics_export import ExportReader
 
 FUNNEL = FunnelConfig(
     "Getting going",
@@ -487,6 +490,38 @@ class ChartsInAnalyticsTest(unittest.TestCase):
                 self.assertEqual(failure.source, f"Google Analytics, {title}")
                 self.assertIs(getattr(found, name), failure)
                 self.assertEqual(found.active.value, 20)
+
+
+class ExportTest(unittest.TestCase):
+    config = AnalyticsConfig(
+        "1",
+        export=ExportConfig("myapp-12345", "analytics_1", "US"),
+        steps=(PathStepConfig("Save", "Saved", events=("run_saved",)),),
+    )
+
+    def found(self):
+        return build(FakeProperty(daily={day(0): (1, 1)}))
+
+    def test_the_flow_ends_with_the_covered_days(self):
+        read = ExportReader(lambda: [day(30), day(2), TODAY], lambda body: [])
+        flow = analytics.with_export(self.found(), self.config, lambda: read)
+        self.assertEqual(flow.new_user_flow.first_session.period.end, day(2))
+
+    def test_a_refused_export_costs_only_its_own_charts(self):
+        def refused():
+            raise RuntimeError("403 Access Denied")
+
+        before = self.found()
+        with self.assertLogs("weekly_report"):
+            after = analytics.with_export(
+                before, self.config, lambda: ExportReader(refused, None)
+            )
+        self.assertIsInstance(after.new_user_flow, Failure)
+        self.assertEqual(replace(after, new_user_flow=None), before)
+
+    def test_an_app_without_an_export_is_not_asked(self):
+        before = self.found()
+        self.assertIs(analytics.with_export(before, AnalyticsConfig("1"), None), before)
 
 
 if __name__ == "__main__":

@@ -24,9 +24,13 @@ from weekly_report.headlines import (
 from weekly_report.model import (
     Choices,
     Failure,
+    FirstSession,
     Funnel,
     FunnelStep,
+    LastSteps,
+    Link,
     Metric,
+    NewUserFlow,
     Retention,
     SearchMisses,
     Share,
@@ -299,6 +303,97 @@ class FailedChartTest(unittest.TestCase):
             found.problems, [("first", self.failed), ("first", self.failed)]
         )
         self.assertIn("Google Analytics, How they train", render(found))
+
+
+START = date(2027, 3, 1)
+MONTH = Period(date(2027, 3, 1), date(2027, 3, 28))
+OLDER = Period(date(2027, 2, 7), date(2027, 3, 13))
+
+
+def flow_of(flow: NewUserFlow | Failure | None) -> str:
+    return section_of(new_user_flow=flow)
+
+
+class NewUserFlowTest(unittest.TestCase):
+    def test_draws_the_flow_with_names_shares_and_colours(self):
+        found = flow_of(
+            NewUserFlow(
+                FirstSession(
+                    MONTH,
+                    4,
+                    (
+                        Link(0, None, "<Map>", 3),
+                        Link(0, None, None, 1),
+                        Link(1, "<Map>", None, 3),
+                    ),
+                ),
+                export_start=date(2027, 1, 1),
+            )
+        )
+        self.assertIn("4 new users, first four steps", found)
+        self.assertIn("&lt;Map&gt; <tspan>75%</tspan>", found)
+        self.assertNotIn("<Map>", found)
+        self.assertIn("Left the app <tspan>25%</tspan>", found)
+        self.assertIn('fill="#d9622b"', found)
+        self.assertIn("1 Mar to 28 Mar 2027", found)
+        self.assertNotIn("The export starts on", found)
+
+    def test_the_last_steps_are_bars_of_those_who_never_came_back(self):
+        found = flow_of(
+            NewUserFlow(
+                FirstSession(MONTH, 0, ()),
+                LastSteps(OLDER, 10, 4, (("Saved a run", 3), ("<Found> none", 1))),
+                date(2027, 1, 1),
+            )
+        )
+        self.assertIn("Saved a run", found)
+        self.assertIn("&lt;Found&gt; none", found)
+        self.assertIn(
+            'style="width:100.0%"></span></span><span class="hv"><b>75%', found
+        )
+        self.assertIn("4 of 10 new users", found)
+        self.assertIn("No new users in these days.", found)
+
+    def test_everyone_back_is_said_instead_of_bars(self):
+        found = flow_of(
+            NewUserFlow(FirstSession(MONTH, 0, ()), LastSteps(OLDER, 10, 0, ()), START)
+        )
+        self.assertIn("All 10 new users came back.", found)
+
+    def test_an_export_with_no_data_is_said_in_both_cards_and_is_no_problem(self):
+        section = analytics(new_user_flow=NewUserFlow())
+        self.assertEqual(flow_of(NewUserFlow()).count("The export has no data yet."), 2)
+        self.assertEqual(report(app("first", analytics_section=section)).problems, [])
+
+    def test_a_partly_covered_window_says_which_days_and_when_bars_show(self):
+        found = flow_of(
+            NewUserFlow(
+                FirstSession(Period(START, date(2027, 3, 9)), 0, ()),
+                export_start=START,
+            )
+        )
+        self.assertIn("The export starts on 1 Mar 2027, so this covers 9 of 28", found)
+        self.assertIn("once the export reaches 16 Mar 2027.", found)
+
+    def test_a_partly_covered_second_window_says_how_many_of_35_days(self):
+        period = Period(START, date(2027, 3, 3))
+        found = flow_of(
+            NewUserFlow(FirstSession(MONTH, 0, ()), LastSteps(period, 0, 0, ()), START)
+        )
+        self.assertIn("covers 3 of 35 days", found)
+
+    def test_a_failure_shows_and_is_a_problem(self):
+        failed = Failure("Google Analytics, new users' first session", "403 Denied")
+        self.assertIn("403 Denied", flow_of(failed))
+        section = analytics(new_user_flow=failed)
+        self.assertEqual(
+            len(report(app("first", analytics_section=section)).problems), 1
+        )
+
+    def test_an_app_without_an_export_has_neither_card(self):
+        found = flow_of(None)
+        self.assertNotIn("first session", found)
+        self.assertNotIn("The last thing they did", found)
 
 
 class AppWithoutAnalyticsTest(unittest.TestCase):
