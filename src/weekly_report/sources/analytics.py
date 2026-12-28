@@ -6,6 +6,7 @@ same people differ with the length of the cohort.
 """
 
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from datetime import date, timedelta
 from itertools import batched
 
@@ -24,6 +25,7 @@ RETENTION_DAYS = (1, 2, 3, 7, 14, 28)
 RETENTION_WINDOW = 84
 NEXT_DAY_WINDOW = 28
 UPDATING_DAYS = 28
+EARLIEST = date(2015, 8, 14)
 
 type RowReader = Callable[[dict], list[dict]]
 type FirstDays = dict[tuple[date, date], float]
@@ -32,15 +34,16 @@ type FirstDays = dict[tuple[date, date], float]
 def report_body(
     dimensions: Iterable[str], metrics: Iterable[str], ranges: dict[str, Period]
 ) -> dict:
-    """One `runReport` body; `ranges` names each date range, four at most."""
+    """One `runReport` body; `ranges` names each date range, four at most. The API refuses a day
+    before `EARLIEST`, when nothing was measured yet, so earlier days are moved up to it."""
     return {
         "dimensions": [{"name": name} for name in dimensions],
         "metrics": [{"name": name} for name in metrics],
         "dateRanges": [
             {
                 "name": name,
-                "startDate": period.start.isoformat(),
-                "endDate": period.end.isoformat(),
+                "startDate": max(period.start, EARLIEST).isoformat(),
+                "endDate": max(period.end, EARLIEST).isoformat(),
             }
             for name, period in ranges.items()
         ],
@@ -75,7 +78,9 @@ def first_days(rows: list[dict]) -> FirstDays:
     return users
 
 
-def retention(users: FirstDays, day: int, last: date, window: int) -> Retention:
+def retention(
+    users: FirstDays, day: int, last: date, window: int, measured_from: date
+) -> Retention:
     """How many of `window` days of new users were active `day` days later, over the newest
     such days whose `day`th day after is over by `last`."""
     newest = last - timedelta(days=day)
@@ -86,6 +91,7 @@ def retention(users: FirstDays, day: int, last: date, window: int) -> Retention:
         returned=sum(
             users.get((first, first + timedelta(days=day)), 0) for first in came
         ),
+        too_early=newest < measured_from,
     )
 
 
@@ -113,6 +119,49 @@ def period_totals(
     return totals
 
 
+def next_day(
+    users: FirstDays, coverage: Coverage, measured_from: date
+) -> Metric | None:
+    """The percent of 28 days of new users who came back the day after, as of each period's last
+    covered day; None when there is nobody to count for this period."""
+    days = coverage.covered.length
+    levels = [
+        (
+            period.start,
+            retention(
+                users, 1, period.cut(days).end, NEXT_DAY_WINDOW, measured_from
+            ).percent,
+        )
+        for period in coverage.period.trailing(TREND_PERIODS)
+    ]
+    before, now = levels[-2][1], levels[-1][1]
+    if now is None:
+        return None
+    return Metric(
+        now,
+        before or 0.0,
+        trend=tuple(
+            Point(start, percent) for start, percent in levels if percent is not None
+        ),
+        comparable=before is not None,
+    )
+
+
+def since_measured(metric: Metric, coverage: Coverage, measured_from: date) -> Metric:
+    """`metric` without the periods before `measured_from`, which are unknown and not zero, and
+    not comparable when the period before was not measured from its first day."""
+    periods = coverage.period.trailing(TREND_PERIODS)
+    return replace(
+        metric,
+        trend=tuple(
+            point
+            for point, period in zip(metric.trend, periods, strict=True)
+            if period.end >= measured_from
+        ),
+        comparable=coverage.period.previous().start >= measured_from,
+    )
+
+
 def still_updating(first: date, since: date | None) -> bool:
     """Whether new users from `first` on may be existing ones who updated: most update within
     `UPDATING_DAYS` of the first version with Analytics."""
@@ -125,7 +174,8 @@ def analytics(
     """Users and retention for `period`, or for the week that just ended.
 
     `since` is the day the app's first version with Analytics came out: everyone who had the
-    app already counts as new when they update to it.
+    app already counts as new when they update to it. Days before it, or before the first
+    active day when it is not known, count as not measured.
     """
     coverage = reached(SOURCE, period, today - timedelta(days=1))
     if isinstance(coverage, Unavailable):
@@ -143,6 +193,7 @@ def analytics(
     )
     if not active_daily:
         return Unavailable(SOURCE, coverage.period)
+    measured_from = since or min(active_daily)
 
     oldest_level = first + timedelta(days=covered.length - 1)
     retention_from = covered.end - timedelta(
@@ -163,21 +214,24 @@ def analytics(
     )
     return Analytics(
         coverage,
-        active=active,
-        new=Metric.summed(new_daily, coverage),
+        active=since_measured(active, coverage, measured_from),
+        new=since_measured(Metric.summed(new_daily, coverage), coverage, measured_from),
         returning=tuple(
             Point(day, max(active_daily.get(day, 0) - new_daily.get(day, 0), 0))
             for day in covered.days()
         ),
-        next_day=Metric.level(
-            lambda day: retention(users, 1, day, NEXT_DAY_WINDOW).percent, coverage
+        next_day=next_day(users, coverage, measured_from),
+        minutes=since_measured(
+            Metric.ratio(seconds, active, per=1 / 60), coverage, measured_from
         ),
-        minutes=Metric.ratio(seconds, active, per=1 / 60),
         retention=tuple(
-            retention(users, day, covered.end, RETENTION_WINDOW)
+            retention(users, day, covered.end, RETENTION_WINDOW, measured_from)
             for day in RETENTION_DAYS
         ),
         new_includes_updates=still_updating(covered.start, since),
+        next_day_includes_updates=still_updating(
+            covered.end - timedelta(days=NEXT_DAY_WINDOW), since
+        ),
         retention_includes_updates=still_updating(retention_from, since),
     )
 

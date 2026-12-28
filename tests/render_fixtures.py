@@ -276,20 +276,31 @@ RETENTION = tuple(
 )
 
 
-def analytics(retention=RETENTION, updating=False, coverage=None):
+ANALYTICS_ACTIVE = Metric(478, 461, trend=weekly_trend(478))
+NEXT_DAY = Metric(15.4, 15.1, trend=weekly_trend(15.4))
+
+
+def analytics(
+    retention=RETENTION,
+    updating=False,
+    coverage=None,
+    active=ANALYTICS_ACTIVE,
+    next_day=NEXT_DAY,
+):
     coverage = coverage or Coverage(ANALYTICS_WEEK)
     days = coverage.covered.days()
     return Analytics(
         coverage,
-        active=Metric(478, 461, trend=weekly_trend(478)),
+        active=active,
         new=Metric(
             36, 33, series=tuple(Point(day, 5) for day in days), trend=weekly_trend(36)
         ),
         returning=tuple(Point(day, 90) for day in days),
-        next_day=Metric(15.4, 15.1, trend=weekly_trend(15.4)),
+        next_day=next_day,
         minutes=Metric(11.3, 11.9, trend=weekly_trend(11.3)),
         retention=retention,
         new_includes_updates=updating,
+        next_day_includes_updates=updating,
         retention_includes_updates=updating,
     )
 

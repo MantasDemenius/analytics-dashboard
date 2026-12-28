@@ -104,7 +104,9 @@ class RetentionTest(unittest.TestCase):
             (day(1), day(0)): 3,
             (day(0), day(0)): 50,
         }
-        self.assertEqual(analytics.retention(users, 1, day(0), 28), Retention(1, 10, 3))
+        self.assertEqual(
+            analytics.retention(users, 1, day(0), 28, day(83)), Retention(1, 10, 3)
+        )
 
     def test_leaves_out_new_users_older_than_the_window(self):
         users = {
@@ -113,18 +115,22 @@ class RetentionTest(unittest.TestCase):
             (day(29), day(29)): 100,
             (day(29), day(28)): 100,
         }
-        self.assertEqual(analytics.retention(users, 1, day(0), 28), Retention(1, 5, 1))
+        self.assertEqual(
+            analytics.retention(users, 1, day(0), 28, day(83)), Retention(1, 5, 1)
+        )
 
     def test_a_visit_on_another_day_does_not_count(self):
         users = {(day(9), day(9)): 10, (day(9), day(3)): 4, (day(9), day(2)): 2}
-        self.assertEqual(analytics.retention(users, 7, day(0), 84), Retention(7, 10, 2))
+        self.assertEqual(
+            analytics.retention(users, 7, day(0), 84, day(83)), Retention(7, 10, 2)
+        )
 
     def test_nobody_to_count_has_no_percent(self):
-        self.assertIsNone(analytics.retention({}, 28, day(0), 84).percent)
+        self.assertIsNone(analytics.retention({}, 28, day(0), 84, day(83)).percent)
 
     def test_nobody_came_back_is_zero_percent(self):
         users = {(day(5), day(5)): 10}
-        self.assertEqual(analytics.retention(users, 1, day(0), 28).percent, 0)
+        self.assertEqual(analytics.retention(users, 1, day(0), 28, day(83)).percent, 0)
 
 
 class AnalyticsTest(unittest.TestCase):
@@ -151,7 +157,7 @@ class AnalyticsTest(unittest.TestCase):
         self.assertEqual(found.coverage.period, WEEK)
 
     def test_active_users_are_the_periods_own_count_and_never_a_sum_of_days(self):
-        found = build(self.normal_week())
+        found = build(self.normal_week(), since=day(200))
         self.assertEqual((found.active.value, found.active.previous), (60, 50))
         self.assertEqual(len(found.active.trend), 12)
         self.assertEqual(found.active.trend[-1], Point(WEEK.start, 60))
@@ -235,7 +241,74 @@ class AnalyticsTest(unittest.TestCase):
             build(failing)
 
 
+class FirstWeeksTest(unittest.TestCase):
+    """Analytics came out on the Thursday of the week, with a tester's visits before it."""
+
+    since = day(3)
+
+    def first_week(self, **kwargs) -> Analytics:
+        read = FakeProperty(
+            daily={day(7): (2, 0), day(3): (5, 5), day(0): (9, 4)},
+            first_days={(day(3), day(3)): 5, (day(3), day(2)): 1},
+            totals={WEEK.start: (12, 3600), WEEK.previous().start: (2, 600)},
+        )
+        return build(read, **({"since": self.since} | kwargs))
+
+    def test_a_week_before_analytics_is_not_a_week_with_nobody(self):
+        found = self.first_week()
+        for metric in (found.active, found.new, found.minutes):
+            self.assertFalse(metric.comparable)
+
+    def test_the_trends_start_with_the_first_week_measured(self):
+        found = self.first_week()
+        for metric in (found.active, found.new, found.minutes, found.next_day):
+            self.assertEqual([point.day for point in metric.trend], [WEEK.start])
+
+    def test_without_a_first_version_date_the_first_active_day_decides(self):
+        found = self.first_week(since=None)
+        self.assertFalse(found.active.comparable)
+        self.assertEqual(len(found.active.trend), 2)
+
+    def test_the_second_full_week_is_compared(self):
+        found = self.first_week(since=WEEK.previous().start)
+        self.assertTrue(found.active.comparable)
+
+    def test_next_day_is_missing_and_not_zero_when_nobody_can_be_counted(self):
+        read = FakeProperty(daily={day(0): (4, 4)}, first_days={(day(0), day(0)): 4})
+        self.assertIsNone(build(read).next_day)
+
+    def test_a_retention_day_is_too_early_only_before_it_could_be_measured(self):
+        by_day = {each.day: each for each in self.first_week().retention}
+        self.assertFalse(by_day[1].too_early)
+        self.assertTrue(by_day[7].too_early)
+
+    def test_a_quiet_app_is_not_too_early(self):
+        read = FakeProperty(daily={day(offset): (3, 0) for offset in range(84)})
+        self.assertFalse(any(each.too_early for each in build(read).retention))
+
+
+class EarliestDayTest(unittest.TestCase):
+    def test_no_report_asks_for_days_before_the_api_accepts_them(self):
+        read = FakeProperty(daily={day(0): (3, 1)})
+        year = Period(date(2026, 3, 22), WEEK.end)
+        found = build(read, period=year)
+        starts = [
+            each["startDate"] for body in read.bodies for each in body["dateRanges"]
+        ]
+        self.assertGreaterEqual(min(starts), "2015-08-14")
+        self.assertIsInstance(found, Analytics)
+
+
 class UpdatingUsersTest(unittest.TestCase):
+    def test_next_day_is_flagged_while_its_28_days_reach_into_the_updates(self):
+        def flagged(since: date) -> bool:
+            read = FakeProperty(daily={day(0): (3, 1)})
+            return build(read, since=since).next_day_includes_updates
+
+        oldest = day(28)
+        self.assertTrue(flagged(oldest - timedelta(days=27)))
+        self.assertFalse(flagged(oldest - timedelta(days=28)))
+
     def flags(self, since: date | None) -> tuple[bool, bool]:
         found = build(FakeProperty(daily={day(0): (3, 1)}), since=since)
         return found.new_includes_updates, found.retention_includes_updates

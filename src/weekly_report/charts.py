@@ -144,12 +144,15 @@ def stacked_days(*series: Series) -> dict:
     return config
 
 
+def counted(retention: Retention) -> str:
+    if retention.users:
+        return f"of {retention.users:,.0f}"
+    return "too early" if retention.too_early else "of nobody"
+
+
 def retention_bars(retention: tuple[Retention, ...]) -> dict:
     """The percent who came back per day counted, each labelled with how many users it is of."""
-    labels = [
-        [f"Day {each.day}", f"of {each.users:,.0f}" if each.users else "too early"]
-        for each in retention
-    ]
+    labels = [[f"Day {each.day}", counted(each)] for each in retention]
     config = bar_chart((Series("Came back", ()),), labels, whole_numbers=False)
     config["data"]["datasets"][0]["data"] = [
         None if each.percent is None else round(each.percent, 1) for each in retention

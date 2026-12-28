@@ -1,7 +1,17 @@
 import re
 import unittest
 
-from render_fixtures import analytics, app, apps, cards, chart, part, render, report
+from render_fixtures import (
+    analytics,
+    app,
+    apps,
+    cards,
+    chart,
+    part,
+    render,
+    report,
+    weekly_trend,
+)
 
 from weekly_report.headlines import (
     ACTIVE_USERS,
@@ -10,7 +20,7 @@ from weekly_report.headlines import (
     NEW_USERS,
     NEXT_DAY_USERS,
 )
-from weekly_report.model import Failure, Retention
+from weekly_report.model import Failure, Metric, Retention
 
 FOUR = (ACTIVE_USERS, NEW_USERS, NEXT_DAY_USERS, MINUTES_PER_USER)
 UPDATED = "Includes existing users who updated"
@@ -34,6 +44,20 @@ class AnalyticsCardsTest(unittest.TestCase):
             '<span class="d worse"><span class="arr">▼</span>−0.6 min', minutes
         )
 
+    def test_next_day_with_nobody_to_count_shows_no_number(self):
+        [card] = cards(page(analytics(next_day=None), cards=(NEXT_DAY_USERS,)))
+        self.assertIn("not available for this range", card)
+        self.assertNotIn("%", card)
+
+    def test_next_day_says_so_while_existing_users_are_updating(self):
+        [during] = cards(page(analytics(updating=True), cards=(NEXT_DAY_USERS,)))
+        self.assertIn("including existing ones who updated", during)
+
+    def test_a_short_trend_does_not_claim_12_weeks(self):
+        short = Metric(9, 0, trend=weekly_trend(9)[-2:], comparable=False)
+        [card] = cards(page(analytics(active=short), cards=(ACTIVE_USERS,)))
+        self.assertNotIn("<span>12 weeks</span>", card)
+
     def test_new_users_say_so_while_existing_users_are_updating(self):
         during = cards(page(analytics(updating=True), cards=(NEW_USERS,)))[0]
         after = cards(page(analytics(), cards=(NEW_USERS,)))[0]
@@ -51,15 +75,20 @@ class AnalyticsSectionTest(unittest.TestCase):
         self.assertEqual(config["data"]["labels"][0], "Mon 26 Oct")
 
     def test_every_retention_bar_says_how_many_users_it_is_of(self):
-        found = (Retention(1, 120, 18), Retention(28, 0, 0))
+        found = (
+            Retention(1, 120, 18),
+            Retention(14, 0, 0),
+            Retention(28, 0, 0, too_early=True),
+        )
         config = chart(
             page(analytics(retention=found)),
             "Share of new users who came back, by days since their first",
         )
         self.assertEqual(
-            config["data"]["labels"], [["Day 1", "of 120"], ["Day 28", "too early"]]
+            config["data"]["labels"],
+            [["Day 1", "of 120"], ["Day 14", "of nobody"], ["Day 28", "too early"]],
         )
-        self.assertEqual(config["data"]["datasets"][0]["data"], [15.0, None])
+        self.assertEqual(config["data"]["datasets"][0]["data"], [15.0, None, None])
 
     def test_every_retention_label_shows_however_narrow_the_page(self):
         config = chart(

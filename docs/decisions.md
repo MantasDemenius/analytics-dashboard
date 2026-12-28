@@ -369,8 +369,14 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
   users a week, one person moves a weekly number by two or three points.
 - **Existing users look new.** Whoever had the app before logs a first open when they update to the
   first version with Analytics, and this API cannot tell them apart. For 28 days after
-  `analytics_since` the New users card says so, and the retention chart says so while its 12 weeks
-  reach into those days. The 28 days are a guess at how long most take to update.
+  `analytics_since` the New users card says so. The next day card and the retention chart look further
+  back, so they say so for longer. The 28 days are a guess at how long most take to update.
+- **Before the first version with Analytics nothing is zero, it is unknown.** Periods before
+  `analytics_since` (or before the first active day, when it is not set) are left out of the trends,
+  and a period is compared only when the one before it was measured from its first day. "Came back
+  next day" shows no number while there is nobody to count.
+- **The API refuses days before 2015-08-14,** which 12 periods of a year reach, so ranges start there
+  at the earliest.
 - **Freshness is not settled.** A Monday run shows the week that just ended, like the other fast
   sources. Phones that were offline send their events late, so its last days may still rise.
 - Days are in the property's own time zone.

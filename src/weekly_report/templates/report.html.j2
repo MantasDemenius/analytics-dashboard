@@ -235,7 +235,7 @@ h2 { font-size: 13px; font-weight: 650; letter-spacing: .02em; margin: 0; }
       <span class="rng">{{ shown.range }}</span>
       {% if shown.trend %}
       {{ m.chart(sparkline(shown.trend, shown.colour), shown.label ~ ", " ~ trend_periods ~ " " ~ shown.periods, 3.6) }}
-      <span class="cap"><span>{{ shown.trend[0].day | short_day }}</span><span>{{ trend_periods }} {{ shown.periods }}</span><span>{{ shown.trend[-1].day | short_day }}</span></span>
+      <span class="cap"><span>{{ shown.trend[0].day | short_day }}</span>{% if shown.trend | length == trend_periods %}<span>{{ trend_periods }} {{ shown.periods }}</span>{% endif %}<span>{{ shown.trend[-1].day | short_day }}</span></span>
       {% endif %}
     </div>
     {% endif %}

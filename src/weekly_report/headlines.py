@@ -41,6 +41,10 @@ def is_comparable(metric: Metric) -> bool:
     return metric.comparable
 
 
+def is_comparable_with_both(metric: Metric) -> bool:
+    return metric.comparable and has_both(metric)
+
+
 def no_text(section: Any) -> str:
     return ""
 
@@ -60,13 +64,13 @@ class Headline:
     """A number one section shows as a number card or an at a glance column.
 
     `section` names the AppReport field holding the section, whose `coverage` gives the range;
-    `metric` picks the number from it, `shown` formats a value and `change` the change; `unit`
+    `metric` picks the number from it, or None when the section has none to show, `shown` formats a value and `change` the change; `unit`
     is appended to every value `shown` formats.
     """
 
     label: str
     section: str
-    metric: Callable[[Any], Metric]
+    metric: Callable[[Any], Metric | None]
     better: Better
     colour: str = BLUE
     shown: Callable[[float], str] = count
@@ -155,6 +159,8 @@ def figure(headline: Headline, section: Any) -> Figure | Missing:
         )
     metric = headline.metric(section)
     coverage = section.coverage
+    if metric is None:
+        return Missing(headline.label, coverage.label(), NOT_AVAILABLE, failed=False)
     shown = cell(headline, metric)
     unit = headline.unit(section)
     was = f"{headline.shown(metric.previous)}{unit}" if metric.comparable else NONE
@@ -309,7 +315,11 @@ NEXT_DAY_USERS = Headline(
     TEAL,
     shown=percent,
     change=Change(1, " pts"),
-    note=lambda analytics: "Of 28 days of new users",
+    note=lambda analytics: (
+        "Of 28 days of new users, including existing ones who updated"
+        if analytics.next_day_includes_updates
+        else "Of 28 days of new users"
+    ),
 )
 MINUTES_PER_USER = Headline(
     "Minutes per user",
@@ -319,7 +329,7 @@ MINUTES_PER_USER = Headline(
     GOLD,
     shown=minutes,
     change=Change(1, " min"),
-    comparable=has_both,
+    comparable=is_comparable_with_both,
 )
 CARDS = (
     NEW_INSTALLS,
