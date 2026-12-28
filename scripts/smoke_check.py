@@ -28,6 +28,7 @@ SERVICE_ACCOUNT_SCOPES = [
     "https://www.googleapis.com/auth/androidpublisher",
     "https://www.googleapis.com/auth/playdeveloperreporting",
     "https://www.googleapis.com/auth/devstorage.read_only",
+    "https://www.googleapis.com/auth/analytics.readonly",
 ]
 CHECK_ERRORS = (
     GoogleAPIError,
@@ -103,13 +104,27 @@ def app_checks(config: dict) -> dict[str, Callable[[], str]]:
         )
         return f"{sum(1 for _ in blobs)} review report files"
 
-    return {
+    def google_analytics() -> str:
+        client = build("analyticsdata", "v1beta", credentials=credentials)
+        body = {
+            "dateRanges": [{"startDate": "7daysAgo", "endDate": "yesterday"}],
+            "metrics": [{"name": "activeUsers"}],
+        }
+        name = f"properties/{config['analytics_property']}"
+        report = client.properties().runReport(property=name, body=body).execute()
+        users = [row["metricValues"][0]["value"] for row in report.get("rows", [])]
+        return f"{users[0] if users else 0} active users in the last 7 days"
+
+    checks = {
         "Crashlytics": crashlytics,
         "Firestore feedback": firestore_feedback,
         "Play vitals": play_vitals,
         "Play reviews": play_reviews,
         "Play report bucket": play_bucket,
     }
+    if "analytics_property" in config:
+        checks["Google Analytics"] = google_analytics
+    return checks
 
 
 def account_checks(report_config: dict) -> dict[str, Callable[[], str]]:

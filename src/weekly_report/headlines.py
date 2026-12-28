@@ -21,6 +21,7 @@ from weekly_report.formatting import (
     before,
     count,
     crash_free,
+    minutes,
     money,
     percent,
     periods_of,
@@ -38,6 +39,10 @@ def has_both(metric: Metric) -> bool:
 
 def is_comparable(metric: Metric) -> bool:
     return metric.comparable
+
+
+def is_comparable_with_both(metric: Metric) -> bool:
+    return metric.comparable and has_both(metric)
 
 
 def no_text(section: Any) -> str:
@@ -59,13 +64,13 @@ class Headline:
     """A number one section shows as a number card or an at a glance column.
 
     `section` names the AppReport field holding the section, whose `coverage` gives the range;
-    `metric` picks the number from it, `shown` formats a value and `change` the change; `unit`
+    `metric` picks the number from it, or None when the section has none to show, `shown` formats a value and `change` the change; `unit`
     is appended to every value `shown` formats.
     """
 
     label: str
     section: str
-    metric: Callable[[Any], Metric]
+    metric: Callable[[Any], Metric | None]
     better: Better
     colour: str = BLUE
     shown: Callable[[float], str] = count
@@ -154,6 +159,8 @@ def figure(headline: Headline, section: Any) -> Figure | Missing:
         )
     metric = headline.metric(section)
     coverage = section.coverage
+    if metric is None:
+        return Missing(headline.label, coverage.label(), NOT_AVAILABLE, failed=False)
     shown = cell(headline, metric)
     unit = headline.unit(section)
     was = f"{headline.shown(metric.previous)}{unit}" if metric.comparable else NONE
@@ -174,6 +181,11 @@ def figure(headline: Headline, section: Any) -> Figure | Missing:
 
 def figures(app: AppReport, headlines: tuple[Headline, ...]) -> list[Figure | Missing]:
     return [figure(each, getattr(app, each.section)) for each in headlines]
+
+
+def carried(app: AppReport, headlines: tuple[Headline, ...]) -> tuple[Headline, ...]:
+    """The headlines whose section this app has, leaving out one its config does not set up."""
+    return tuple(each for each in headlines if getattr(app, each.section) is not None)
 
 
 NEW_INSTALLS = Headline(
@@ -282,6 +294,43 @@ AD_ECPM = Headline(
     change=Change(2, percent=True),
     unit=currency_of,
 )
+ACTIVE_USERS = Headline(
+    "Active users", "analytics", lambda analytics: analytics.active, Better.UP
+)
+NEW_USERS = Headline(
+    "New users",
+    "analytics",
+    lambda analytics: analytics.new,
+    Better.UP,
+    ORANGE,
+    note=lambda analytics: (
+        "Includes existing users who updated" if analytics.new_includes_updates else ""
+    ),
+)
+NEXT_DAY_USERS = Headline(
+    "Came back next day",
+    "analytics",
+    lambda analytics: analytics.next_day,
+    Better.UP,
+    TEAL,
+    shown=percent,
+    change=Change(1, " pts"),
+    note=lambda analytics: (
+        "Of 28 days of new users, including existing ones who updated"
+        if analytics.next_day_includes_updates
+        else "Of 28 days of new users"
+    ),
+)
+MINUTES_PER_USER = Headline(
+    "Minutes per user",
+    "analytics",
+    lambda analytics: analytics.minutes,
+    Better.UP,
+    GOLD,
+    shown=minutes,
+    change=Change(1, " min"),
+    comparable=is_comparable_with_both,
+)
 CARDS = (
     NEW_INSTALLS,
     UNINSTALLS,
@@ -291,6 +340,10 @@ CARDS = (
     CRASH_FREE_USERS,
     PLAY_CRASH_RATE,
     AD_EARNINGS,
+    ACTIVE_USERS,
+    NEW_USERS,
+    NEXT_DAY_USERS,
+    MINUTES_PER_USER,
 )
 GLANCE = (
     NET_GROWTH,
@@ -310,4 +363,5 @@ SECTIONS = (
     Section("crashlytics", "Crashlytics: issues", "crashlytics.html.j2"),
     Section("feedback", "User feedback", "feedback.html.j2"),
     Section("admob", "AdMob: ad earnings", "admob.html.j2"),
+    Section("analytics", "Analytics: how people use the app", "analytics.html.j2"),
 )

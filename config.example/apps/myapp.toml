@@ -18,3 +18,10 @@ feedback_collection = "feedback"
 
 # The app's read only service account key.
 service_account_key = "config/apps/myapp-service-account.json"
+
+# Optional, the app's Google Analytics property ID. Without it the report has no Analytics section.
+analytics_property = "123456789"
+
+# Optional, the day the first version with Analytics came out. For a while after it the report says
+# that new users include existing ones who updated.
+analytics_since = 2026-01-15

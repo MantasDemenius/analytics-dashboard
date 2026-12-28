@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 A Python command line tool (managed by uv) that pulls a week of metrics for the author's Android
-apps (Play Console, Crashlytics, Firestore feedback, AdMob, later Google Analytics), renders one
+apps (Play Console, Crashlytics, Firestore feedback, AdMob, Google Analytics), renders one
 HTML report with charts, prints it to PDF with headless Chrome and emails it through the Gmail API.
 Runs on the author's PC every Monday via Windows Task Scheduler. Apps join through config.
 

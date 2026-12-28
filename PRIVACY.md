@@ -12,7 +12,8 @@ The author signs in twice, once for each permission, possibly with different Goo
   or delete any email.
 
 With its own read only service account it also reads the author's own Google Play Console
-reports, Firebase Crashlytics data and Firestore feedback for the author's apps.
+reports, Firebase Crashlytics data, Firestore feedback and Google Analytics numbers for the author's
+apps.
 
 ## What it does with the data
 
