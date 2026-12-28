@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 
+from weekly_report.config import OTHER
 from weekly_report.formatting import short_day
 from weekly_report.model import Choices, Point, Retention, SearchMisses
 
@@ -10,6 +11,7 @@ BLUE = "#2a78d6"
 ORANGE = "#d9622b"
 TEAL = "#1a8f72"
 GOLD = "#c98a12"
+GREY = "#5b6b7b"
 UNIT_COLOURS = (
     BLUE,
     ORANGE,
@@ -17,7 +19,7 @@ UNIT_COLOURS = (
     GOLD,
     "#8e5bd6",
     "#c2457a",
-    "#5b6b7b",
+    GREY,
     "#7fa32a",
     "#2fb0c9",
 )
@@ -190,13 +192,16 @@ def miss_lines(misses: SearchMisses) -> dict:
 
 
 def choice_bars(choices: Choices) -> dict:
-    """One bar per category, a layer per split value, every category named."""
-    colours = (BLUE, ORANGE, *UNIT_COLOURS[2:])
+    """One bar per category, a layer per split value, every category named. A layer's colour
+    follows its place in `splits`, and Other is always grey."""
+    colours = tuple(
+        colour for colour in (BLUE, ORANGE, *UNIT_COLOURS[2:]) if colour != GREY
+    )
     series = tuple(
         Series(
             label,
             tuple(Point(date.min, value) for value in values),
-            colours[index % len(colours)],
+            GREY if label == OTHER else colours[index % len(colours)],
         )
         for index, (label, values) in enumerate(choices.splits)
     )
@@ -204,6 +209,7 @@ def choice_bars(choices: Choices) -> dict:
     for layer in config["data"]["datasets"]:
         layer |= {"borderColor": "#ffffff", "borderWidth": {"top": 1}}
     config["options"]["scales"]["x"]["ticks"] = {"autoSkip": False, "maxRotation": 60}
+    config["options"]["plugins"]["legend"]["display"] = True
     return config
 
 

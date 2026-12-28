@@ -47,6 +47,23 @@ def short_day(day: date) -> str:
     return f"{day.day} {day:%b}"
 
 
+def period_of(days: int) -> str:
+    if days == 7:
+        return "week"
+    if days == 1:
+        return "day"
+    return f"period of {days} days"
+
+
+def whole_percent(number: float) -> str:
+    """A percent without decimals which never rounds some to none, or most to all."""
+    if 0 < number and round(number) == 0:
+        return "<1%"
+    if number < 100 and round(number) == 100:
+        return ">99%"
+    return f"{round(number)}%"
+
+
 def percent(number: float) -> str:
     return f"{number:.1f}%"
 

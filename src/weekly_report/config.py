@@ -1,12 +1,14 @@
 """Reads `config/apps/*.toml` (one per app) and `config/report.toml`; `config.example/` shows every key."""
 
 import tomllib
+from collections.abc import Iterable
 from dataclasses import MISSING, dataclass, field, fields
 from datetime import date, datetime
 from pathlib import Path
 
 APPS_DIR = Path("config/apps")
 REPORT_CONFIG = Path("config/report.toml")
+OTHER = "Other"
 APP_KEYS = [
     "firebase_project",
     "firebase_app_id",
@@ -69,8 +71,9 @@ class SearchesConfig:
     event: str
     results_parameter: str
     count_property: str
-    one_label: str
-    more_label: str
+    baseline: int
+    baseline_label: str
+    above_label: str
 
 
 @dataclass(frozen=True)
@@ -81,6 +84,7 @@ class ChoicesConfig:
     event: str
     by: str
     split: str
+    split_values: tuple[str, ...]
     labels: dict[str, str] = field(default_factory=dict)
 
 
@@ -168,6 +172,25 @@ class Entry:
     def texts(self, *names: str) -> dict[str, str]:
         return {name: self.text(name) for name in names}
 
+    def number(self, name: str) -> int:
+        value = self.values[name]
+        if type(value) is not int:
+            raise self.error(name, "a whole number without quotes")
+        return value
+
+    def strings(self, name: str) -> tuple[str, ...]:
+        values = self.items(name)
+        if not all(isinstance(value, str) and value for value in values):
+            raise self.error(name, "a list of non-empty strings")
+        return tuple(values)
+
+    def unique(self, name: str, values: Iterable[str]) -> None:
+        seen = set()
+        for value in values:
+            if value in seen:
+                raise ConfigError(f"{self.path}: {self.key}.{name} names {value} twice")
+            seen.add(value)
+
     def items(self, name: str) -> list:
         value = self.values[name]
         if not isinstance(value, list) or not value:
@@ -194,46 +217,50 @@ def _step(entry: Entry) -> StepConfig:
 
 
 def _funnel(entry: Entry) -> FunnelConfig:
+    steps = tuple(_step(each) for each in entry.entries("steps", StepConfig))
+    entry.unique("steps", (step.label for step in steps))
     from_new_users = entry.values.get("from_new_users", False)
     if not isinstance(from_new_users, bool):
         raise entry.error("from_new_users", "true or false")
     return FunnelConfig(
-        steps=tuple(_step(each) for each in entry.entries("steps", StepConfig)),
+        steps=steps,
         from_new_users=from_new_users,
         **entry.texts("title", "who", "question"),
     )
 
 
 def _features(entry: Entry) -> FeaturesConfig:
-    return FeaturesConfig(
-        entry.text("title"),
-        tuple(
-            FeatureConfig(**each.texts("label", "event"))
-            for each in entry.entries("items", FeatureConfig)
-        ),
+    items = tuple(
+        FeatureConfig(**each.texts("label", "event"))
+        for each in entry.entries("items", FeatureConfig)
     )
+    entry.unique("items", (item.label for item in items))
+    entry.unique("items", (item.event for item in items))
+    return FeaturesConfig(entry.text("title"), items)
 
 
 def _screen_group(entry: Entry) -> ScreenGroupConfig:
-    screens = entry.items("screens")
-    if not all(isinstance(screen, str) for screen in screens):
-        raise entry.error("screens", "a list of screen names")
-    return ScreenGroupConfig(entry.text("label"), tuple(screens))
+    return ScreenGroupConfig(entry.text("label"), entry.strings("screens"))
 
 
 def _screens(entry: Entry) -> ScreensConfig:
-    return ScreensConfig(
-        entry.text("title"),
-        tuple(
-            _screen_group(each) for each in entry.entries("items", ScreenGroupConfig)
-        ),
+    items = tuple(
+        _screen_group(each) for each in entry.entries("items", ScreenGroupConfig)
     )
+    entry.unique("items", (OTHER, *(item.label for item in items)))
+    entry.unique("items", (screen for item in items for screen in item.screens))
+    return ScreensConfig(entry.text("title"), items)
 
 
 def _searches(entry: Entry) -> SearchesConfig:
-    return SearchesConfig(
-        **entry.texts(*(each.name for each in fields(SearchesConfig)))
+    found = SearchesConfig(
+        baseline=entry.number("baseline"),
+        **entry.texts(
+            *(each.name for each in fields(SearchesConfig) if each.name != "baseline")
+        ),
     )
+    entry.unique("above_label", (found.baseline_label, found.above_label))
+    return found
 
 
 def _choices(entry: Entry) -> ChoicesConfig:
@@ -242,7 +269,10 @@ def _choices(entry: Entry) -> ChoicesConfig:
         isinstance(label, str) for label in labels.values()
     ):
         raise entry.error("labels", "a table of strings")
+    split_values = entry.strings("split_values")
+    entry.unique("split_values", split_values)
     return ChoicesConfig(
+        split_values=split_values,
         labels=labels,
         **entry.texts("title", "what", "question", "event", "by", "split"),
     )
@@ -284,6 +314,9 @@ def load_apps(apps_dir: Path = APPS_DIR) -> list[AppConfig]:
     for path in paths:
         data = _read(path)
         _require(data, ["service_account_key", *APP_KEYS], path)
+        unknown = data.keys() - {"service_account_key", "analytics", *APP_KEYS}
+        if unknown:
+            raise ConfigError(f"{path} has unknown {', '.join(sorted(unknown))}")
         apps.append(
             AppConfig(
                 name=path.stem,

@@ -337,7 +337,7 @@ class Retention:
 @dataclass(frozen=True)
 class FunnelStep:
     """`percent` is of the first step's users; `lost` is the percent of these who did not reach
-    the next step, None for the last step and when there is nobody here."""
+    the next step, 0 when there is nobody here and None for the last step."""
 
     label: str
     users: float
@@ -351,6 +351,7 @@ class Funnel:
     who: str
     question: str
     steps: tuple[FunnelStep, ...]
+    period: Period
     includes_updates: bool = False
 
     @property
@@ -390,13 +391,15 @@ class SearchMisses:
 
 @dataclass(frozen=True)
 class Choices:
-    """Counts per category, the most frequent first, in one layer per split value."""
+    """Counts per category over `period`, the most frequent first, in one layer per split
+    value in the configured order."""
 
     title: str
     what: str
     question: str
     categories: tuple[str, ...]
     splits: tuple[tuple[str, tuple[float, ...]], ...]
+    period: Period
 
 
 @dataclass(frozen=True)
@@ -408,7 +411,8 @@ class Analytics:
     None when there was nobody to count.
     `retention` covers 12 weeks of new users per day counted. The flags say that new users
     may still hold existing ones who updated to the app's first version with Analytics.
-    A chart the app's config leaves out is empty or None.
+    A chart the app's config leaves out is empty or None; one whose report failed is a
+    Failure.
     """
 
     coverage: Coverage
@@ -421,11 +425,21 @@ class Analytics:
     new_includes_updates: bool = False
     next_day_includes_updates: bool = False
     retention_includes_updates: bool = False
-    funnels: tuple[Funnel, ...] = ()
-    features: Shares | None = None
-    screens: Shares | None = None
-    searches: SearchMisses | None = None
-    choices: Choices | None = None
+    funnels: tuple[Funnel | Failure, ...] = ()
+    features: Shares | Failure | None = None
+    screens: Shares | Failure | None = None
+    searches: SearchMisses | Failure | None = None
+    choices: Choices | Failure | None = None
+
+    def failures(self) -> list[Failure]:
+        charts = (
+            *self.funnels,
+            self.features,
+            self.screens,
+            self.searches,
+            self.choices,
+        )
+        return [chart for chart in charts if isinstance(chart, Failure)]
 
 
 @dataclass(frozen=True)
@@ -445,7 +459,13 @@ class AppReport:
 
     def failures(self) -> list[Failure]:
         sections = (getattr(self, f.name) for f in fields(self) if f.name != "app")
-        return [section for section in sections if isinstance(section, Failure)]
+        found = []
+        for section in sections:
+            if isinstance(section, Failure):
+                found.append(section)
+            elif isinstance(section, Analytics):
+                found.extend(section.failures())
+        return found
 
 
 @dataclass(frozen=True)

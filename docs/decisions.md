@@ -359,7 +359,11 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
   its first version with Analytics came out. An app without the table has no section, no cards and no
   failure. Every chart below the first two has its own table under it, with its titles, labels, event
   names, parameters and user property; a chart without one is left out, and an incomplete one is a
-  config error naming the file and the key.
+  config error naming the file and the key. So is an unknown top level key, and a screen, feature
+  event or label used twice within a chart, which would count twice or look like one.
+- **A failing chart costs only its own card.** The card shows the error, the problems box names the
+  chart, it is logged and the run exits non-zero. The users and retention reports failing still fail
+  the whole section.
 - **Active users are asked for per period,** never added up from days: a user active on three days is
   one user. A report takes four date ranges at most, so 12 periods are three calls. With several
   ranges the API adds the range's name to each row by itself; asking for `dateRange` is refused.
@@ -385,17 +389,24 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
 - Days are in the property's own time zone.
 - **Funnels** come from `runFunnelReport`, which only `v1alpha` has and the bundled API
   descriptions lack, so that client is built with `static_discovery=False`. Each funnel is one call
-  over the last 28 days of the range. A step nobody reached has no row and counts as 0. A screen step
+  over the last 28 days of the range, and its card gives those dates. A step nobody reached has no
+  row and counts as 0. A screen step
   filters on `unifiedScreenName`. The API cannot leave out users who updated, so a funnel marked
   `from_new_users` carries the same note as the New users card.
+- **Rounding never hides or invents people.** In the funnels and shares anything above 0 shows at
+  least as "<1%", and anything short of everyone never shows as 100%. Every funnel step but the last
+  says how many stop there, also when that is 0%.
 - **Features** are each event's users over the period's active users. **Screens** are shares of
   engagement time. Time on "(not set)" is left out of the shares and of their total, because it is a
   large part of the time and says nothing. Screens not in the config are summed as Other. Changes are
   in points, between the rounded numbers shown, and only when the period before was measured from its
   first day.
-- **Searches that find nothing** splits users whose count is one from those with more, by a user
-  property. A period in which a group made no search is a gap, not zero.
-- **Counts by parameter** cover 84 days and leave out "(not set)".
+- **Searches that find nothing** splits users by a number held in a user property: those at the
+  configured `baseline` against those above it. A period in which a group made no search is a gap,
+  not zero. A search whose result count is "(not set)" or "(other)" is in neither number.
+- **Counts by parameter** cover 84 days, give those dates and leave out "(not set)" and "(other)".
+  `split_values` in the config fixes the order and colour of the layers, so they stay the same from
+  week to week. Other values are summed as Other, in grey. Values with the same label add up.
 - Each of these charts is one report. Custom parameters and user properties must be registered as
   custom dimensions in Analytics first.
 

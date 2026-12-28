@@ -315,9 +315,9 @@ write_env PLAY_BUCKET "$PLAY_BUCKET"
 remember_identifier "$PLAY_BUCKET"
 ask FEEDBACK_COLLECTION "Firestore collection holding the app's feedback (e.g. feedback):"
 write_env FEEDBACK_COLLECTION "$FEEDBACK_COLLECTION"
+ANALYTICS_TABLES=""
 if [[ -f "$APP_CONFIG" ]]; then
-  cp "$APP_CONFIG" "$APP_CONFIG.bak"
-  warn "Rewriting $APP_CONFIG. Copy any chart tables you added back from $APP_CONFIG.bak."
+  ANALYTICS_TABLES="$(sed -n '/^\[\[\{0,1\}analytics[].]/,$p' "$APP_CONFIG")"
 fi
 cat > "$APP_CONFIG" <<TOML
 firebase_project = "$FIREBASE_PROJECT"
@@ -327,11 +327,16 @@ play_bucket = "$PLAY_BUCKET"
 feedback_collection = "$FEEDBACK_COLLECTION"
 service_account_key = "$KEY_FILE"
 TOML
+if [[ -n "$ANALYTICS_TABLES" ]]; then
+  printf '\n%s\n' "$ANALYTICS_TABLES" >> "$APP_CONFIG"
+fi
 printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$APP_CONFIG"
 pause
 
 stage "Google Analytics (optional)"
-if confirm "Does a released version of this app send Google Analytics events?"; then
+if [[ -n "$ANALYTICS_TABLES" ]]; then
+  note "Kept the [analytics] tables already in $APP_CONFIG."
+elif confirm "Does a released version of this app send Google Analytics events?"; then
   enable_api analyticsdata.googleapis.com "$FIREBASE_PROJECT"
   open_url "https://analytics.google.com/analytics/web/#/admin"
   step "Pick the app's property, then Property → Property details. Copy the property ID (top right, digits)."

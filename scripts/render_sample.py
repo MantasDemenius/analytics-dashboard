@@ -18,13 +18,14 @@ different formats with unit days missing, a currency other than USD, a long unit
 ending inside the range, an account with no traffic and 24 months of earnings.
 Analytics is built from made-up API shaped rows through the real source: a settled app, an app
 whose existing users are still updating to its first version with Analytics, too new for the later
-retention days and with data ending inside the range, an app with only some of the charts, a
-funnel nobody entered and a feature nobody used, and an app with no Analytics.
+retention days and with data ending inside the range, an app with only some of the charts
+and one chart that failed, a funnel nobody entered and a feature nobody used, and an app with no Analytics.
 
 Run: uv run python scripts/render_sample.py
 """
 
 import math
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -588,96 +589,88 @@ def admob_section(
 
 EXAMPLE_FUNNELS = (
     FunnelConfig(
-        "First steps",
-        "new users",
-        "Where do new users stop?",
+        "First run",
+        "new runners",
+        "Where do new runners give up?",
         (
-            StepConfig("Opened the app", event="first_open"),
-            StepConfig("Created a first list", event="list_created"),
-            StepConfig("Added an item", event="item_added"),
-            StepConfig("Ticked an item", event="item_ticked"),
-            StepConfig("Shared a list", event="list_shared"),
+            StepConfig("Installed", event="first_open"),
+            StepConfig("Allowed location", event="location_allowed"),
+            StepConfig("Started a run", event="run_started"),
+            StepConfig("Finished a run", event="run_finished"),
         ),
         from_new_users=True,
     ),
     FunnelConfig(
-        "Adding your own",
-        "users who opened Settings",
-        "Where does adding lose people?",
+        "Following a plan",
+        "runners who opened Plans",
+        "Do plans get past the first week?",
         (
-            StepConfig("Opened Settings", screen="settings"),
-            StepConfig("Opened upload page", event="upload_page_opened"),
-            StepConfig("Started an upload", event="upload_started"),
-            StepConfig("Upload worked", event="upload_succeeded"),
-            StepConfig("Switched folders", event="folder_switched"),
+            StepConfig("Opened Plans", screen="plans"),
+            StepConfig("Picked a plan", event="plan_picked"),
+            StepConfig("Finished week one", event="plan_week_done"),
         ),
     ),
 )
 EXAMPLE_FEATURES = (
-    ("Ticked items", 0.46, 0.44),
-    ("Shared a list", 0.31, 0.28),
-    ("Searched the items", 0.28, 0.29),
-    ("Cleared a list", 0.19, 0.18),
-    ("Made a custom folder", 0.08, 0.08),
-    ("Pinned a list", 0.06, 0.05),
-    ("Watched a tip video", 0.03, 0.03),
-    ("Printed a list", 0.004, 0.02),
-    ("Tapped upgrade", 0, 0),
+    ("Saw the pace chart", 0.62, 0.58),
+    ("Shared a route", 0.24, 0.27),
+    ("Used audio cues", 0.17, 0.17),
+    ("Paired a watch", 0.09, 0.07),
+    ("Exported a run", 0.004, 0.02),
+    ("Joined a challenge", 0, 0),
 )
 EXAMPLE_SCREENS = (
-    ("List", 470, 460),
-    ("Item details", 210, 220),
-    ("Item catalogue", 130, 130),
-    ("Help and guides", 80, 70),
-    ("List edit", 50, 50),
-    ("Filters", 40, 50),
-    ("Settings", 4, 6),
+    ("Live run", 620, 590),
+    ("Run history", 180, 210),
+    ("Route map", 110, 90),
+    ("Plans", 60, 60),
+    ("Shoes and gear", 6, 8),
 )
-EXAMPLE_COLOURS = (
-    ("Ultramarine", 61, 44),
-    ("Vermilion", 38, 35),
-    ("Emerald", 31, 27),
-    ("Saffron", 27, 25),
-    ("Turquoise", 29, 19),
-    ("Burgundy", 24, 17),
-    ("Lavender", 18, 16),
-    ("Charcoal", 11, 9),
+EXAMPLE_ACTIVITIES = (
+    ("Easy run", 88, 41, 12),
+    ("Intervals", 35, 4, 19),
+    ("Long run", 29, 22, 1),
+    ("Walk", 21, 9, 3),
+    ("Race", 8, 2, 0),
 )
+EXAMPLE_GROUNDS = ("road", "trail", "treadmill")
 EXAMPLE_CHARTS = {
     "funnels": EXAMPLE_FUNNELS,
     "features": FeaturesConfig(
-        "What people use",
+        "What runners use",
         tuple(
             FeatureConfig(label, f"feature_{index}")
             for index, (label, *_) in enumerate(EXAMPLE_FEATURES)
         ),
     ),
     "screens": ScreensConfig(
-        "Where the time goes",
+        "Where the minutes go",
         tuple(ScreenGroupConfig(label, (label,)) for label, *_ in EXAMPLE_SCREENS),
     ),
     "searches": SearchesConfig(
-        "Searches that find nothing",
-        "Do people think things are missing?",
-        event="search",
-        results_parameter="results",
-        count_property="own_count",
-        one_label="Never added any",
-        more_label="Added their own",
+        "Route searches with no route",
+        "Is an area missing?",
+        event="route_search",
+        results_parameter="matches",
+        count_property="device_count",
+        baseline=1,
+        baseline_label="Phone only",
+        above_label="With a watch",
     ),
     "choices": ChoicesConfig(
-        "What they make",
-        "lists created",
-        "Colours, split by size",
-        event="list_created",
-        by="colour",
-        split="size",
-        labels={"s": "Small lists", "l": "Large lists"},
+        "How they train",
+        "runs saved",
+        "Activities, split by ground",
+        event="run_saved",
+        by="activity",
+        split="ground",
+        split_values=EXAMPLE_GROUNDS,
+        labels={"road": "Road", "trail": "Trail", "treadmill": "Treadmill"},
     ),
 }
 FUNNEL_USERS = {
-    "First steps": (134, 87, 58, 41, 19),
-    "Adding your own": (312, 118, 61, 49, 33),
+    "First run": (210, 168, 92, 77),
+    "Following a plan": (143, 58, 1),
 }
 
 
@@ -723,13 +716,14 @@ def analytics_section(
                 )
                 for when, seconds in zip(("now", "before"), both, strict=True)
             ]
-        if names == ["customEvent:colour", "customEvent:size"]:
+        if names == ["customEvent:activity", "customEvent:ground"]:
             return [
-                row([colour, size], count)
-                for colour, *counts in EXAMPLE_COLOURS
-                for size, count in zip(("s", "l"), counts, strict=True)
+                row([activity, ground], count)
+                for activity, *counts in EXAMPLE_ACTIVITIES
+                for ground, count in zip(EXAMPLE_GROUNDS, counts, strict=True)
+                if count
             ]
-        if names == ["date", "customEvent:results", "customUser:own_count"]:
+        if names == ["date", "customEvent:matches", "customUser:device_count"]:
             days = ANALYTICS_WEEK.days()[-1]
             return [
                 row(
@@ -878,7 +872,7 @@ def sample() -> Report:
                     6,
                     since=date(2026, 10, 19),
                     today=date(2026, 10, 31),
-                    funnel_users={"First steps": (23, 9, 4), "Adding your own": (31,)},
+                    funnel_users={"First run": (23, 9, 4), "Following a plan": (31,)},
                 ),
             ),
             AppReport(
@@ -900,14 +894,20 @@ def sample() -> Report:
                 crashlytics_section(99.1, 0, (), trend=1),
                 feedback_section((), (0, 0, 3, 1), unhandled=0),
                 admob_section((), "USD"),
-                analytics_section(
-                    90,
-                    4,
-                    charts={
-                        "funnels": EXAMPLE_FUNNELS[1:],
-                        "features": EXAMPLE_CHARTS["features"],
-                    },
-                    funnel_users={},
+                replace(
+                    analytics_section(
+                        90,
+                        4,
+                        charts={
+                            "funnels": EXAMPLE_FUNNELS[1:],
+                            "features": EXAMPLE_CHARTS["features"],
+                        },
+                        funnel_users={},
+                    ),
+                    choices=Failure(
+                        "Google Analytics, How they train",
+                        "400 customEvent:activity is not a valid dimension",
+                    ),
                 ),
             ),
             AppReport(

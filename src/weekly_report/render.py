@@ -30,10 +30,12 @@ from weekly_report.formatting import (
     NOT_AVAILABLE,
     before,
     count,
+    period_of,
     periods_of,
     rate,
     short_day,
     signed,
+    whole_percent,
 )
 from weekly_report.headlines import (
     AD_EARNINGS,
@@ -172,7 +174,9 @@ def render(
         "signed": signed,
         "count": count,
         "before": before,
+        "period_of": period_of,
         "periods_of": periods_of,
+        "whole_percent": whole_percent,
         "short_day": short_day,
         "initials": initials,
     }

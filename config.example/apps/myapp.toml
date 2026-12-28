@@ -33,51 +33,55 @@ since = 2026-01-15
 # A funnel over the last 4 weeks; repeat the table for more. Each step is an event or a screen.
 # from_new_users says the funnel starts from new users, so it gets the note about updated ones.
 [[analytics.funnels]]
-title = "First steps"
-who = "new users"
-question = "Where do new users stop?"
+title = "First run"
+who = "new runners"
+question = "Where do new runners give up?"
 from_new_users = true
 steps = [
-    { label = "Opened the app", event = "first_open" },
-    { label = "Looked at the list", screen = "list" },
-    { label = "Saved an item", event = "item_saved" },
+    { label = "Installed", event = "first_open" },
+    { label = "Looked at the map", screen = "map" },
+    { label = "Finished a run", event = "run_finished" },
 ]
 
 # The percent of active users who sent each event.
 [analytics.features]
-title = "What people use"
+title = "What runners use"
 items = [
-    { label = "Saved an item", event = "item_saved" },
-    { label = "Shared an item", event = "item_shared" },
+    { label = "Finished a run", event = "run_finished" },
+    { label = "Shared a route", event = "route_shared" },
 ]
 
 # Each label's share of the time on known screens; screens not named here count as Other.
 [analytics.screens]
-title = "Where the time goes"
+title = "Where the minutes go"
 items = [
-    { label = "List", screens = ["list"] },
-    { label = "Help", screens = ["help", "help_topic"] },
+    { label = "Map", screens = ["map"] },
+    { label = "Plans", screens = ["plans", "plan_week"] },
 ]
 
 # The percent of searches that found nothing. results_parameter is the search event's parameter
-# holding the result count, count_property the user property holding a count of what the user added, 1 meaning nothing.
-# Both must be registered as custom dimensions in Analytics.
+# holding the result count, count_property a user property holding a number. Users whose number is
+# baseline form one line, those above it the other. Both names must be registered as custom
+# dimensions in Analytics.
 [analytics.searches]
-title = "Searches that find nothing"
-question = "Do people think things are missing?"
-event = "search"
-results_parameter = "results"
-count_property = "own_count"
-one_label = "Never added any"
-more_label = "Added their own"
+title = "Route searches with no route"
+question = "Is an area missing?"
+event = "route_search"
+results_parameter = "matches"
+count_property = "device_count"
+baseline = 1
+baseline_label = "Phone only"
+above_label = "With a watch"
 
 # How often an event was sent over the last 12 weeks, by one of its parameters and stacked by
-# another. labels renames parameter values.
+# another. split_values fixes the order and colour of the layers; other values count as Other.
+# labels renames parameter values, and values given the same label add up.
 [analytics.choices]
-title = "What they make"
-what = "lists created"
-question = "Colours, split by size"
-event = "list_created"
-by = "colour"
-split = "size"
-labels = { s = "Small", l = "Large" }
+title = "How they train"
+what = "runs saved"
+question = "Activities, split by ground"
+event = "run_saved"
+by = "activity"
+split = "ground"
+split_values = ["road", "trail"]
+labels = { road = "Road", trail = "Trail" }

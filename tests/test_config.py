@@ -26,49 +26,62 @@ EXAMPLE_ANALYTICS = AnalyticsConfig(
     since=date(2026, 1, 15),
     funnels=(
         FunnelConfig(
-            "First steps",
-            "new users",
-            "Where do new users stop?",
+            "First run",
+            "new runners",
+            "Where do new runners give up?",
             (
-                StepConfig("Opened the app", event="first_open"),
-                StepConfig("Looked at the list", screen="list"),
-                StepConfig("Saved an item", event="item_saved"),
+                StepConfig("Installed", event="first_open"),
+                StepConfig("Looked at the map", screen="map"),
+                StepConfig("Finished a run", event="run_finished"),
             ),
             from_new_users=True,
         ),
     ),
     features=FeaturesConfig(
-        "What people use",
+        "What runners use",
         (
-            FeatureConfig("Saved an item", "item_saved"),
-            FeatureConfig("Shared an item", "item_shared"),
+            FeatureConfig("Finished a run", "run_finished"),
+            FeatureConfig("Shared a route", "route_shared"),
         ),
     ),
     screens=ScreensConfig(
-        "Where the time goes",
+        "Where the minutes go",
         (
-            ScreenGroupConfig("List", ("list",)),
-            ScreenGroupConfig("Help", ("help", "help_topic")),
+            ScreenGroupConfig("Map", ("map",)),
+            ScreenGroupConfig("Plans", ("plans", "plan_week")),
         ),
     ),
     searches=SearchesConfig(
-        "Searches that find nothing",
-        "Do people think things are missing?",
-        event="search",
-        results_parameter="results",
-        count_property="own_count",
-        one_label="Never added any",
-        more_label="Added their own",
+        "Route searches with no route",
+        "Is an area missing?",
+        event="route_search",
+        results_parameter="matches",
+        count_property="device_count",
+        baseline=1,
+        baseline_label="Phone only",
+        above_label="With a watch",
     ),
     choices=ChoicesConfig(
-        "What they make",
-        "lists created",
-        "Colours, split by size",
-        event="list_created",
-        by="colour",
-        split="size",
-        labels={"s": "Small", "l": "Large"},
+        "How they train",
+        "runs saved",
+        "Activities, split by ground",
+        event="run_saved",
+        by="activity",
+        split="ground",
+        split_values=("road", "trail"),
+        labels={"road": "Road", "trail": "Trail"},
     ),
+)
+
+
+SEARCHES = (
+    '[analytics.searches]\ntitle = "t"\nquestion = "q"\nevent = "e"\n'
+    'results_parameter = "r"\ncount_property = "c"\n'
+    'baseline_label = "Base"\nabove_label = "Above"\n'
+)
+CHOICE = (
+    '[analytics.choices]\ntitle = "t"\nwhat = "w"\nquestion = "q"\n'
+    'event = "e"\nby = "b"\nsplit = "s"\n'
 )
 
 
@@ -151,6 +164,59 @@ class LoadAppsTest(unittest.TestCase):
             AnalyticsConfig("1"),
         )
 
+    def refused(self, text: str) -> str:
+        with self.assertRaises(ConfigError) as raised:
+            self.load_analytics('[analytics]\nproperty = "1"\n' + text)
+        return str(raised.exception)
+
+    def test_a_screen_in_two_places_is_refused_by_name(self):
+        screens = '[analytics.screens]\ntitle = "t"\nitems = ['
+        for items in (
+            '{label = "a", screens = ["map"]}, {label = "b", screens = ["map"]}]\n',
+            '{label = "a", screens = ["map", "map"]}]\n',
+        ):
+            self.assertIn("map twice", self.refused(screens + items))
+
+    def test_a_feature_event_named_twice_is_refused(self):
+        text = (
+            '[analytics.features]\ntitle = "t"\n'
+            'items = [{label = "a", event = "e"}, {label = "b", event = "e"}]\n'
+        )
+        self.assertIn("e twice", self.refused(text))
+
+    def test_a_label_used_twice_in_one_chart_is_refused(self):
+        cases = (
+            (
+                '[analytics.features]\ntitle = "t"\n'
+                'items = [{label = "Same", event = "a"}, {label = "Same", event = "b"}]\n'
+            ),
+            (
+                '[analytics.screens]\ntitle = "t"\n'
+                'items = [{label = "Same", screens = ["a"]},'
+                ' {label = "Same", screens = ["b"]}]\n'
+            ),
+            (
+                '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'
+                'steps = [{label = "Same", event = "a"}, {label = "Same", event = "b"}]\n'
+            ),
+            SEARCHES.replace("Above", "Same").replace("Base", "Same")
+            + "baseline = 1\n",
+            (
+                '[analytics.screens]\ntitle = "t"\n'
+                'items = [{label = "Other", screens = ["a"]}]\n'
+            ),
+        )
+        for text in cases:
+            with self.subTest(text):
+                self.assertIn("twice", self.refused(text))
+
+    def test_an_unknown_top_level_key_is_refused_by_name(self):
+        self.write_app("first", 'analytics_property = "1"\n' + self.example_text())
+        with self.assertRaises(ConfigError) as raised:
+            load_apps(self.apps)
+        self.assertIn("analytics_property", str(raised.exception))
+        self.assertIn("first.toml", str(raised.exception))
+
     def test_a_bad_chart_entry_names_the_file_and_the_key(self):
         funnel = '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'
         cases = {
@@ -178,10 +244,15 @@ class LoadAppsTest(unittest.TestCase):
             'property = "1"\n[analytics.screens]\ntitle = "t"\n'
             'items = [{label = "a", screens = "x"}]\n': "screens",
             'property = "1"\n[analytics.searches]\ntitle = "t"\n': "question",
+            'property = "1"\n' + SEARCHES + 'baseline = "1"\n': (
+                "analytics.searches.baseline"
+            ),
             'property = "1"\n[analytics.choices]\ntitle = "t"\n': "analytics.choices",
-            'property = "1"\n[analytics.choices]\ntitle = "t"\nwhat = "w"\n'
-            'question = "q"\nevent = "e"\nby = "b"\nsplit = "s"\n'
-            "labels = {a = 1}\n": "analytics.choices.labels",
+            'property = "1"\n' + CHOICE + 'split_values = "a"\n': "split_values",
+            'property = "1"\n' + CHOICE + 'split_values = ["a", "a"]\n': "a twice",
+            'property = "1"\n' + CHOICE + 'split_values = ["a"]\nlabels = {a = 1}\n': (
+                "analytics.choices.labels"
+            ),
         }
         for text, named in cases.items():
             with self.subTest(named):
