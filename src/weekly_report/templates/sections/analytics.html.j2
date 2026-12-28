@@ -97,25 +97,37 @@
 </section>
 {% endif %}
 {% set flow = section.new_user_flow %}
-{% macro partly(period, days) %}
-{% if period.length < days %}
-<p class="caution">The export starts on {{ flow.export_start | long_day }}, so this covers {{ period.length }} of {{ days }} days.</p>
+{% macro days_of(number) %}{{ number }} {{ "day" if number == 1 else "days" }}{% endmacro %}
+{% macro unheld() %}
+{% if flow.missing_dataset %}
+<p class="muted">There is no export dataset {{ flow.missing_dataset }} yet.</p>
+{% elif flow.not_held_until %}
+<p class="muted">The export does not hold the days up to {{ flow.not_held_until | long_day }}. There is data from {{ flow.data_from | long_day }}.</p>
+{% else %}
+<p class="muted">The export has no data yet.</p>
 {% endif %}
 {% endmacro %}
 {% if flow is failure %}
 {{ failed(flow) }}
 {%- elif flow %}
+<div class="newusers">
 {% set first = flow.first_session %}
-<section class="card wide flow">
-  <header><h3>A new user's first session{% if first and first.users %}<span class="sub">{{ first.users | count }} new {{ "user" if first.users == 1 else "users" }}, first four steps</span>{% endif %}</h3>{% if first %}<span class="sub">{{ first.period.label() }}</span>{% endif %}</header>
+<section class="card{{ " wide" if first and first.users }} flow">
+  <header><h3>A new user's first session{% if first and first.users %}<span class="sub">{{ first.users | count }} new {{ "user" if first.users == 1 else "users" }}, first {{ drawn_steps }} steps</span>{% endif %}</h3>{% if first %}<span class="sub">{{ first.period.label() }}</span>{% endif %}</header>
   <p class="ask">What do new users do, and where do they leave?</p>
   {% if not first %}
-  <p class="muted">The export has no data yet.</p>
+  {{ unheld() -}}
   {% else %}
-  {{- partly(first.period, first_session_days) }}
+  {% set length = first.period.length %}
+  {% set covered = length - first.missing %}
+  {% if first.missing %}
+  <p class="caution">{% if length < first_session_days %}There is data from {{ flow.data_from | long_day }}. {% endif %}{{ days_of(first.missing) }} in this window {{ "has" if first.missing == 1 else "have" }} no data, so this covers {{ covered }} of {{ first_session_days }} days.</p>
+  {% elif length < first_session_days %}
+  <p class="caution">There is data from {{ flow.data_from | long_day }}, so this covers {{ covered }} of {{ first_session_days }} days.</p>
+  {% endif %}
   {% if first.users %}
   {% set drawing = sankey(first) %}
-  <svg viewBox="0 0 {{ drawing.width }} {{ drawing.height }}" role="img" aria-label="New users' first four steps">
+  <svg viewBox="0 0 {{ drawing.width }} {{ drawing.height }}" role="img" aria-label="New users' first {{ drawn_steps }} steps">
     {% for x, head in drawing.heads %}
     <text class="head" x="{{ x }}" y="14">{{ head }}</text>
     {% endfor %}
@@ -126,7 +138,7 @@
     <rect x="{{ node.x }}" y="{{ node.y }}" width="12" height="{{ node.bar_height }}" rx="2" fill="{{ ORANGE if node.left else BLUE }}"><title>{{ node.title }}</title></rect>
     {% endfor %}
     {% for node in drawing.nodes %}
-    <text class="label" x="{{ node.label_x }}" y="{{ node.label_y }}">{{ node.label }} <tspan>{{ node.percent }}</tspan></text>
+    <text class="label" x="{{ node.label_x }}" y="{{ node.label_y }}">{% for line in node.lines %}<tspan class="name"{% if not loop.first %} x="{{ node.label_x }}" dy="{{ drawing.line }}"{% endif %}>{{ line }}</tspan>{% endfor %} <tspan class="share">{{ node.percent }}</tspan></text>
     {% endfor %}
   </svg>
   {% else %}
@@ -138,12 +150,14 @@
 <section class="card">
   <header><h3>The last thing they did<span class="sub">new users who never came back</span></h3>{% if gone %}<span class="sub">{{ gone.period.label() }}</span>{% endif %}</header>
   <p class="ask">Where do people get stuck?</p>
-  {% if not flow.export_start %}
-  <p class="muted">The export has no data yet.</p>
+  {% if not flow.first_session %}
+  {{ unheld() -}}
   {% elif not gone %}
-  <p class="muted">Nobody's 14 days are over yet. This shows once the export reaches {{ flow.shows_from | long_day }}.</p>
+  <p class="muted">Nobody here has {{ back_days }} full days of data after their first one yet.{% if flow.shows_from %} This shows once the export reaches {{ flow.shows_from | long_day }}.{% endif %}</p>
   {% else %}
-  {{- partly(gone.period, last_steps_days) }}
+  {% if gone.missing or gone.days < last_steps_days %}
+  <p class="caution">{% if gone.period.length < last_steps_days %}There is data from {{ flow.data_from | long_day }}. {% endif %}{% if gone.missing %}{{ days_of(gone.missing) }} {{ "has" if gone.missing == 1 else "have" }} no data, so this{% else %}This{% endif %} covers {{ gone.days }} of {{ last_steps_days }} days.{% if gone.left_out %} {{ gone.left_out | count }} new {{ "user is" if gone.left_out == 1 else "users are" }} left out, as a day after their first one is missing.{% endif %}</p>
+  {% endif %}
   {% if gone.bars %}
   {% set widest = gone.bars[0][1] %}
   <div class="hbars gone">
@@ -151,7 +165,9 @@
     <div class="hb"><span class="hl">{{ label }}</span><span class="ht"><span class="hf" style="width:{{ (users / widest * 100) | round(1) }}%"></span></span><span class="hv"><b>{{ (users / gone.never_back * 100) | whole_percent }}</b></span></div>
   {% endfor %}
   </div>
-  <p class="footnote">{{ gone.never_back | count }} of {{ gone.new_users | count }} new users had no new session in the 14 days after their first one.</p>
+  <p class="footnote">{{ gone.never_back | count }} of {{ gone.new_users | count }} new {{ "user" if gone.new_users == 1 else "users" }} had no new session in the {{ back_days }} days after their first one.</p>
+  {% elif gone.new_users == 1 %}
+  <p class="muted">The one new user came back.</p>
   {% elif gone.new_users %}
   <p class="muted">All {{ gone.new_users | count }} new users came back.</p>
   {% else %}
@@ -159,4 +175,5 @@
   {% endif %}
   {% endif %}
 </section>
+</div>
 {% endif %}

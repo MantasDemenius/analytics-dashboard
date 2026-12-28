@@ -414,7 +414,8 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
 ### New users, from the BigQuery export
 
 Built 2026-12-28 (`sources/analytics_export.py`, `sankey.py`). `scripts/check_export_query.py`
-compares the query with a separate calculation in Python on Google's public Firebase sample.
+runs the query over made up events, one user per edge case, and compares it with a separate
+calculation in Python on Google's public Firebase sample. Run it after any change to the query.
 
 - **Why the export:** the Data API cannot follow one person through their first session.
 - **Config:** `[analytics.export]` and `[[analytics.steps]]`, both or neither. Steps sharing a name
@@ -423,7 +424,9 @@ compares the query with a separate calculation in Python on Google's public Fire
   first session's seconds and its configured steps with an optional number each. No ID, device,
   country or time of day is selected.
 - **New user:** has a first open in the days read, without `update_with_analytics` = 1 (Google's help
-  writes `updated_with_analytics`, so both are accepted). A reinstall counts as new.
+  writes `updated_with_analytics`, so both are accepted).
+- **A reinstall counts as new,** as it does in Analytics, although the export could tell it apart by
+  `previous_first_open_count` above 0.
 - **Session:** ends after 30 minutes without an event. The public sample has no `ga_session_id`.
   Automatic events that fire after someone has left neither extend a session nor count.
 - **Came back:** a later `session_start` at most 14 table days after the first day. A second session
@@ -431,12 +434,23 @@ compares the query with a separate calculation in Python on Google's public Fire
 - **Order:** by event time, then bundle number, event name, step and count.
 - **Days are the export's table days**, the property's own, as in the rest of the section. The charts
   end with the newest table in the report's range, as Google publishes a table a day or two late.
-- **No dataset or no table is not an error:** both cards say there is no data yet. Any other error
-  costs these two cards only.
+- **No table is not an error:** both cards say there is no data yet. A missing dataset in a project
+  that is there is named on both cards, so a typo shows, and becomes an error once `since` is more
+  than 7 days past. BigQuery tells it apart from a missing project only by the message of its 404
+  ("Not found: Dataset"). Any other error costs these two cards only.
+- **Tables expire and can be missing.** The oldest table is therefore worded "there is data from",
+  never as the export's start. A report range older than every table says the export does not hold
+  those days. A date for the last step card is promised only when it is still to come.
+- **A missing day is not a day nobody came back.** Cards say how many days have no table, and the
+  last step card leaves out every new user with one among their 14 days.
+- **The day after the last covered one is read too,** when it has a table, only to finish a first
+  session that runs past midnight. Nobody new and no return is counted from it.
 - **Windows:** first session, new users of 28 days. Last step, 35 days of new users whose 14 days are
-  over. A window the export does not fill says so.
+  over. A window without all its days says so.
 - **Drawing:** every percent is of all new users. Nobody who did a fourth step is shown leaving. The
-  SVG is laid out in Python and written by the template.
+  SVG is laid out in Python and written by the template. A long name takes two lines, and the
+  labels are larger in print and on narrow screens so that paper stays at 8.5 pt or more. The two
+  cards are never split across pages, and share a row when there is nothing to draw.
 
 ## Report layout
 

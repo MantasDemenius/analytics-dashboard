@@ -738,6 +738,8 @@ def export_flow(first_table: date | None, a_day: int) -> NewUserFlow:
         ExportConfig("myapp-12345", "analytics_123456789", "US"),
         EXAMPLE_PATH,
         ANALYTICS_WEEK.end,
+        ANALYTICS_TODAY,
+        None,
     )
 
 

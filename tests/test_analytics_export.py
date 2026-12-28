@@ -1,4 +1,6 @@
+import json
 import random
+import re
 import unittest
 from datetime import date, timedelta
 
@@ -210,6 +212,16 @@ class RowsTest(unittest.TestCase):
         self.assertEqual(export.day_tables(names), [date(2027, 3, 1), date(2027, 3, 2)])
 
 
+def parts(query: str) -> dict[str, str]:
+    """The query's named subqueries, and what follows them as `result`, spaces collapsed."""
+    text = " ".join(query.split())
+    pieces = re.split(r"(?:\bWITH|\),) (\w+) AS \(", text)
+    found = dict(zip(pieces[1::2], pieces[2::2], strict=True))
+    last = list(found)[-1]
+    found[last], found["result"] = found[last].rsplit(") SELECT ", 1)
+    return found
+
+
 def query_values(body: dict) -> dict:
     found = {}
     for each in body["queryParameters"]:
@@ -249,6 +261,40 @@ class QueryTest(unittest.TestCase):
         )
         self.assertEqual(values["one_in"], "1")
         self.assertIn("app_remove", values["background"])
+
+    def test_background_events_are_dropped_as_the_events_are_read(self):
+        self.assertRegex(
+            parts(self.body()["query"])["events"],
+            r"event_name NOT IN UNNEST\(@background\)",
+        )
+
+    def test_only_the_asked_day_tables_are_read(self):
+        self.assertRegex(
+            parts(self.body()["query"])["events"],
+            r"_TABLE_SUFFIX BETWEEN @first_table AND @last_table",
+        )
+
+    def test_updated_users_are_found_and_left_out(self):
+        body = self.body()
+        found = parts(body["query"])
+        self.assertIn("@update_flags", found["openings"])
+        self.assertRegex(found["since_opening"], r"WHERE NOT [\w.]*updated\b")
+        self.assertEqual(
+            query_values(body)["update_flags"],
+            ["update_with_analytics", "updated_with_analytics"],
+        )
+
+    def test_new_users_are_counted_only_to_the_last_day(self):
+        found = parts(self.body()["query"])
+        self.assertRegex(found["since_opening"], r"day <= @last_day")
+
+    def test_only_a_later_session_is_coming_back(self):
+        counted = re.search(
+            r"MIN\((.*?)\) AS back\b", parts(self.body()["query"])["per_user"]
+        )[1]
+        self.assertRegex(counted, r"session > 0\b")
+        self.assertIn("name = 'session_start'", counted)
+        self.assertIn("day <= @last_day", counted)
 
     def test_steps_go_in_as_parameters_and_not_into_the_sql(self):
         body = self.body()
@@ -315,8 +361,10 @@ class FakeBigQuery:
         return Call()
 
 
-def refusal(status: int) -> HttpError:
-    return HttpError(httplib2.Response({"status": status}), b"{}")
+def refusal(status: int, message: str = "Denied") -> HttpError:
+    content = json.dumps({"error": {"message": message}}).encode()
+    response = httplib2.Response({"status": status, "content-type": "application/json"})
+    return HttpError(response, content)
 
 
 def listed(*names: str, **more) -> dict:
@@ -335,9 +383,15 @@ class ClientTest(unittest.TestCase):
         )
         self.assertEqual([each["pageToken"] for each in client.asked], [None, "next"])
 
-    def test_a_missing_dataset_or_an_empty_one_has_no_days(self):
-        self.assertEqual(export.table_days(FakeBigQuery(refusal(404)), "p", "d"), [])
+    def test_a_missing_dataset_is_not_an_empty_one(self):
+        missing = FakeBigQuery(refusal(404, "Not found: Dataset p:d"))
+        self.assertIsNone(export.table_days(missing, "p", "d"))
         self.assertEqual(export.table_days(FakeBigQuery({}), "p", "d"), [])
+
+    def test_a_missing_project_is_an_error(self):
+        client = FakeBigQuery(refusal(404, "Project p is not found."))
+        with self.assertRaises(HttpError):
+            export.table_days(client, "p", "d")
 
     def test_no_permission_is_an_error(self):
         with self.assertRaises(HttpError):
@@ -355,7 +409,7 @@ class ClientTest(unittest.TestCase):
 
 
 class FlowTest(unittest.TestCase):
-    def flow(self, days, users=(), until=LAST):
+    def flow(self, days, users=(), until=LAST, today=None, since=None):
         self.bodies = []
 
         def rows(body):
@@ -370,8 +424,10 @@ class FlowTest(unittest.TestCase):
                 for each in users
             ]
 
-        read = export.ExportReader(lambda: list(days), rows)
-        return export.flow(read, EXPORT, STEPS, until)
+        read = export.ExportReader(lambda: None if days is None else list(days), rows)
+        return export.flow(
+            read, EXPORT, STEPS, until, today or until + timedelta(days=1), since
+        )
 
     def days(self, first: date, last: date = LAST):
         return Period(first, last).days()
@@ -380,10 +436,66 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(self.flow([]), NewUserFlow())
         self.assertEqual(self.bodies, [])
 
-    def test_tables_after_the_report_range_are_no_data(self):
+    def test_a_range_before_every_table_is_not_held(self):
+        start = date(2027, 4, 1)
+        found = self.flow(self.days(start, date(2027, 4, 3)))
+        self.assertEqual(found, NewUserFlow(data_from=start, not_held_until=LAST))
+        self.assertEqual(self.bodies, [])
+
+    def test_missing_days_are_counted_in_each_window(self):
+        holes = {LAST - timedelta(days=5), LAST - timedelta(days=30)}
+        have = [day for day in self.days(date(2027, 1, 1)) if day not in holes]
+        found = self.flow(have)
+        self.assertEqual(found.first_session.missing, 1)
+        self.assertEqual(found.last_steps.days, 34)
+        self.assertEqual(found.last_steps.missing, 2)
+
+    def test_somebody_whose_14_days_have_a_hole_is_left_out(self):
+        hole = LAST - timedelta(days=10)
+        have = [day for day in self.days(date(2027, 1, 1)) if day != hole]
+        users = [
+            user(SAVE, first=hole - timedelta(days=offset)) for offset in (5, 14, 15)
+        ]
+        found = self.flow(have, users)
+        self.assertEqual(found.last_steps.new_users, 1)
+        self.assertEqual(found.last_steps.left_out, 2)
+
+    def test_when_every_14_days_have_a_hole_the_bars_wait(self):
+        start = LAST - timedelta(days=20)
+        hole = start + timedelta(days=7)
+        have = [day for day in self.days(start) if day != hole]
+        found = self.flow(have)
+        self.assertIsNone(found.last_steps)
+        self.assertEqual(found.shows_from, hole + timedelta(days=1 + 15))
+
+    def test_no_date_is_promised_that_is_already_past(self):
+        start = LAST - timedelta(days=5)
+        stale = self.flow(self.days(start), today=LAST + timedelta(days=60))
+        self.assertIsNone(stale.shows_from)
+        reached = self.flow(self.days(start, start + timedelta(days=40)), until=start)
+        self.assertIsNone(reached.shows_from)
+
+    def test_the_day_after_the_window_is_read_only_to_finish_sessions(self):
+        self.flow(self.days(date(2027, 3, 1), LAST + timedelta(days=3)))
+        [first] = map(query_values, self.bodies)
+        self.flow(self.days(date(2027, 3, 1)))
+        [second] = map(query_values, self.bodies)
         self.assertEqual(
-            self.flow(self.days(date(2027, 4, 1), date(2027, 4, 3))), NewUserFlow()
+            (first["last_table"], first["last_day"]), ("20270329", "20270328")
         )
+        self.assertEqual(
+            (second["last_table"], second["last_day"]), ("20270328", "20270328")
+        )
+
+    def test_a_missing_dataset_is_named_for_a_week(self):
+        since = LAST - timedelta(days=6)
+        found = self.flow(None, since=since)
+        self.assertEqual(found, NewUserFlow(missing_dataset="myapp-12345.analytics_1"))
+        self.assertEqual(self.flow(None), found)
+
+    def test_a_dataset_still_missing_after_a_week_is_an_error(self):
+        with self.assertRaisesRegex(RuntimeError, "myapp-12345.analytics_1"):
+            self.flow(None, since=LAST - timedelta(days=7))
 
     def test_covers_up_to_the_newest_table_in_the_range(self):
         found = self.flow(self.days(date(2027, 1, 1), date(2027, 4, 9)), until=LAST)
@@ -414,7 +526,7 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(
             found.last_steps.period, Period(start, LAST - timedelta(days=15))
         )
-        self.assertEqual(found.export_start, start)
+        self.assertEqual(found.data_from, start)
 
     def test_edges_of_both_windows(self):
         def first(offset):

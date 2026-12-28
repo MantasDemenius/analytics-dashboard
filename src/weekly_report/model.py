@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from enum import Enum
 
 from weekly_report.periods import TREND_PERIODS, Coverage, Period
@@ -403,6 +403,7 @@ class Choices:
 
 
 BACK_DAYS = 14
+DRAWN_STEPS = 4
 
 
 @dataclass(frozen=True)
@@ -443,37 +444,47 @@ class Link:
 
 @dataclass(frozen=True)
 class FirstSession:
+    """`missing` days of `period` have no table."""
+
     period: Period
     users: int
     links: tuple[Link, ...]
+    missing: int = 0
 
 
 @dataclass(frozen=True)
 class LastSteps:
     """Of `new_users` first seen in `period`, the `never_back` who did not return, counted in
-    `bars` by the last thing they did."""
+    `bars` by the last thing they did.
+
+    `days` of the period have a table. `missing` days have none, from its start to the last day
+    read, and `left_out` new users are not counted because one of those is among their days to
+    come back."""
 
     period: Period
     new_users: int
     never_back: int
     bars: tuple[tuple[str, int], ...]
+    days: int = 0
+    missing: int = 0
+    left_out: int = 0
 
 
 @dataclass(frozen=True)
 class NewUserFlow:
-    """The charts from the export. Everything is None while the export has no data, and
-    `last_steps` also while nobody's days to come back are over."""
+    """The charts from the export. Both are None while there is nothing to draw them from, and
+    `last_steps` also while nobody's days to come back are complete.
+
+    `data_from` is the oldest day with a table, `shows_from` the day the export has to reach for
+    `last_steps` to show, when one can be told. `missing_dataset` names a dataset that is not
+    there, and `not_held_until` the end of a report range older than every table."""
 
     first_session: FirstSession | None = None
     last_steps: LastSteps | None = None
-    export_start: date | None = None
-
-    @property
-    def shows_from(self) -> date | None:
-        """The first day of data with which `last_steps` shows."""
-        if self.export_start is None:
-            return None
-        return self.export_start + timedelta(days=BACK_DAYS + 1)
+    data_from: date | None = None
+    shows_from: date | None = None
+    missing_dataset: str | None = None
+    not_held_until: date | None = None
 
 
 @dataclass(frozen=True)

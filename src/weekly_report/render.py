@@ -62,7 +62,9 @@ from weekly_report.headlines import (
 )
 from weekly_report.model import (
     ANR_THRESHOLD,
+    BACK_DAYS,
     CRASH_THRESHOLD,
+    DRAWN_STEPS,
     AdMob,
     Failure,
     Report,
@@ -83,6 +85,13 @@ VITAL_BARS = (
 )
 SCALE_PAST_THRESHOLD = 1.5
 SCALE_PAST_VALUE = 1.1
+GLOBALS = {
+    "sankey": diagram,
+    "first_session_days": FIRST_SESSION_DAYS,
+    "last_steps_days": LAST_STEPS_FROM - LAST_STEPS_TO + 1,
+    "back_days": BACK_DAYS,
+    "drawn_steps": DRAWN_STEPS,
+}
 
 
 @dataclass(frozen=True)
@@ -193,14 +202,12 @@ def render(
         "unavailable": lambda section: isinstance(section, Unavailable),
         "missing": lambda shown: isinstance(shown, Missing),
     }
+    environment.globals |= GLOBALS
     environment.globals |= {
         "not_available": NOT_AVAILABLE,
         "trend_periods": TREND_PERIODS,
         "canvas": canvas,
         "Series": Series,
-        "sankey": diagram,
-        "first_session_days": FIRST_SESSION_DAYS,
-        "last_steps_days": LAST_STEPS_FROM - LAST_STEPS_TO + 1,
         "ORANGE": ORANGE,
         "sparkline": sparkline,
         "daily_bars": daily_bars,

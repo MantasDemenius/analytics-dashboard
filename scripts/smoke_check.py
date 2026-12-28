@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 from google.api_core.exceptions import GoogleAPIError
@@ -128,7 +129,14 @@ def app_checks(config: dict) -> dict[str, Callable[[], str]]:
         }
         client.jobs().query(projectId=export["project"], body=body).execute()
         days = analytics_export.table_days(client, export["project"], export["dataset"])
-        return f"tables up to {days[-1]}" if days else "not there yet, no tables"
+        if days is None:
+            name = analytics_export.no_dataset(
+                f"{export['project']}.{export['dataset']}",
+                config["analytics"].get("since"),
+                date.today(),
+            )
+            return f"no dataset {name} yet"
+        return f"tables up to {days[-1]}" if days else "no tables yet"
 
     checks = {
         "Crashlytics": crashlytics,

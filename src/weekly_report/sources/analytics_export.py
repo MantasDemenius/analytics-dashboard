@@ -7,7 +7,7 @@ export's table days, which are the property's own, as in the rest of the Analyti
 
 import re
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from itertools import groupby
 
@@ -16,6 +16,8 @@ from googleapiclient.errors import HttpError
 
 from weekly_report.config import AppConfig, ExportConfig, PathStepConfig
 from weekly_report.model import (
+    BACK_DAYS,
+    DRAWN_STEPS,
     FirstSession,
     LastSteps,
     Link,
@@ -27,10 +29,10 @@ from weekly_report.periods import Period
 from weekly_report.sources.shared import service_account_credentials
 
 SCOPE = "https://www.googleapis.com/auth/cloud-platform.read-only"
-DRAWN_STEPS = 4
 FIRST_SESSION_DAYS = 28
 LAST_STEPS_FROM = 49
-LAST_STEPS_TO = 15
+LAST_STEPS_TO = BACK_DAYS + 1
+DATASET_GRACE_DAYS = 7
 SESSION_GAP_MINUTES = 30
 MAX_BYTES_BILLED = 10_000_000_000
 QUERY_WAIT_MS = 30_000
@@ -97,7 +99,9 @@ since_opening AS (
     e.ts - LAG(e.ts) OVER (PARTITION BY e.id ORDER BY e.ts) > @gap AS breaks
   FROM events AS e
   JOIN openings AS o USING (id)
-  WHERE NOT o.found.updated AND e.ts >= o.found.ts - @gap
+  WHERE NOT o.found.updated
+    AND o.found.day <= @last_day
+    AND e.ts >= o.found.ts - @gap
 ),
 sessions AS (
   SELECT
@@ -148,7 +152,9 @@ hits AS (
 per_user AS (
   SELECT
     ANY_VALUE(first_day) AS first_day,
-    MIN(IF(session > 0 AND name = 'session_start', day, NULL)) AS back,
+    MIN(IF(
+      session > 0 AND name = 'session_start' AND day <= @last_day, day, NULL
+    )) AS back,
     DIV(
       MAX(IF(session = 0, ts, NULL)) - MIN(IF(session = 0, ts, NULL)), 1000000
     ) AS seconds,
@@ -172,9 +178,10 @@ FROM per_user
 
 @dataclass(frozen=True)
 class ExportReader:
-    """`days` lists the days that have a table, oldest first; `rows` runs one `jobs.query` body."""
+    """`days` lists the days that have a table, oldest first, or is None when the dataset is
+    not there; `rows` runs one `jobs.query` body."""
 
-    days: Callable[[], list[date]]
+    days: Callable[[], list[date] | None]
     rows: Callable[[dict], list[dict]]
 
 
@@ -247,8 +254,10 @@ def query_body(
     first: date,
     last: date,
     one_in: int = 1,
+    through: date | None = None,
 ) -> dict:
-    """The `jobs.query` body over the day tables `first` to `last`. `project` and `dataset` go
+    """The `jobs.query` body over the day tables `first` to `last`, for users new in those days.
+    A later `through` reads on to it, only to finish their sessions. `project` and `dataset` go
     into the SQL, as a table name cannot be a parameter; the config has checked both. `one_in`
     keeps a fixed one in so many users, for checking the query on a large export."""
     return {
@@ -260,7 +269,8 @@ def query_body(
         "parameterMode": "NAMED",
         "queryParameters": [
             scalar("first_table", "STRING", f"{first:%Y%m%d}"),
-            scalar("last_table", "STRING", f"{last:%Y%m%d}"),
+            scalar("last_table", "STRING", f"{through or last:%Y%m%d}"),
+            scalar("last_day", "STRING", f"{last:%Y%m%d}"),
             scalar("gap", "INT64", SESSION_GAP_MINUTES * 60 * 1_000_000),
             scalar("one_in", "INT64", one_in),
             strings("background", BACKGROUND_EVENTS),
@@ -350,45 +360,103 @@ def last_steps(
     return LastSteps(period, len(users), len(gone), tuple(bars))
 
 
+def no_dataset(name: str, since: date | None, today: date) -> str:
+    """`name`, when the export may still create it; an error once Analytics has been on for
+    more than `DATASET_GRACE_DAYS`."""
+    if since is not None and (today - since).days > DATASET_GRACE_DAYS:
+        raise RuntimeError(
+            f"no dataset {name}, though Analytics has been on since {since}; "
+            "check the export's project and dataset"
+        )
+    return name
+
+
+def followed(day: date) -> list[date]:
+    return [day + timedelta(days=after) for after in range(1, BACK_DAYS + 1)]
+
+
+def promised(tables: Sequence[date], today: date) -> date | None:
+    """The day the export must reach for somebody's days to be complete, going by the tables
+    there are. None when that day is already reached or past, as it then says nothing."""
+    newest = tables[-1]
+    have = set(tables)
+    for first in (*tables, newest + timedelta(days=1)):
+        if all(day in have or day > newest for day in followed(first)):
+            found = first + timedelta(days=LAST_STEPS_TO)
+            return found if found > newest and found >= today else None
+    return None
+
+
 def flow(
     read: ExportReader,
     export: ExportConfig,
     steps: Sequence[PathStepConfig],
     until: date,
+    today: date,
+    since: date | None,
 ) -> NewUserFlow:
     """Both charts, up to the newest day with a table that is not after `until`.
 
-    The last steps are of new users whose `BACK_DAYS` days are over, so there are none before
-    the export reaches `LAST_STEPS_TO` days past its first table.
+    The last steps are of new users whose `BACK_DAYS` days are over and all have a table.
     """
     tables = read.days()
+    if tables is None:
+        name = f"{export.project}.{export.dataset}"
+        return NewUserFlow(missing_dataset=no_dataset(name, since, today))
+    if not tables:
+        return NewUserFlow()
     reached = [day for day in tables if day <= until]
     if not reached:
-        return NewUserFlow()
-    start, last = tables[0], reached[-1]
+        return NewUserFlow(data_from=tables[0], not_held_until=until)
+    have = set(tables)
+    last = reached[-1]
 
     def back(days: int) -> date:
         return last - timedelta(days=days)
 
-    scan_from = max(start, back(LAST_STEPS_FROM))
+    def lacking(period: Period) -> int:
+        return sum(day not in have for day in period.days())
+
+    scan_from = max(tables[0], back(LAST_STEPS_FROM))
+    next_day = last + timedelta(days=1)
     body = query_body(
-        export.project, export.dataset, export.location, steps, scan_from, last
+        export.project,
+        export.dataset,
+        export.location,
+        steps,
+        scan_from,
+        last,
+        through=next_day if next_day in have else last,
     )
     users = new_users(read.rows(body))
 
     def among(period: Period) -> list[NewUser]:
         return [user for user in users if period.start <= user.first_day <= period.end]
 
-    recent = Period(max(start, back(FIRST_SESSION_DAYS - 1)), last)
+    def complete(first: date) -> bool:
+        return all(day in have for day in followed(first))
+
+    recent = Period(max(tables[0], back(FIRST_SESSION_DAYS - 1)), last)
+    first = replace(
+        first_session(among(recent), steps, recent), missing=lacking(recent)
+    )
     gone = None
     if scan_from <= back(LAST_STEPS_TO):
-        old_enough = Period(scan_from, back(LAST_STEPS_TO))
-        gone = last_steps(among(old_enough), steps, old_enough)
-    return NewUserFlow(first_session(among(recent), steps, recent), gone, start)
+        old = Period(scan_from, back(LAST_STEPS_TO))
+        if any(complete(day) for day in old.days() if day in have):
+            counted = [user for user in among(old) if complete(user.first_day)]
+            gone = replace(
+                last_steps(counted, steps, old),
+                days=old.length - lacking(old),
+                missing=lacking(Period(old.start, last)),
+                left_out=len(among(old)) - len(counted),
+            )
+    shows_from = None if gone else promised(tables, today)
+    return NewUserFlow(first, gone, tables[0], shows_from)
 
 
-def table_days(client, project: str, dataset: str) -> list[date]:
-    """A dataset that does not exist yet has no days."""
+def table_days(client, project: str, dataset: str) -> list[date] | None:
+    """None when the project is there and the dataset is not; any other refusal is raised."""
     names, token = [], None
     try:
         while True:
@@ -409,8 +477,8 @@ def table_days(client, project: str, dataset: str) -> list[date]:
             if not token:
                 return day_tables(names)
     except HttpError as error:
-        if error.status_code == 404:
-            return []
+        if error.status_code == 404 and error.reason.startswith("Not found: Dataset "):
+            return None
         raise
 
 

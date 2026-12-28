@@ -1,6 +1,7 @@
 import re
 import unittest
 from datetime import date
+from unittest.mock import patch
 
 from render_fixtures import (
     analytics,
@@ -14,6 +15,7 @@ from render_fixtures import (
     weekly_trend,
 )
 
+from weekly_report.formatting import long_day
 from weekly_report.headlines import (
     ACTIVE_USERS,
     MINUTES_PER_USER,
@@ -37,6 +39,7 @@ from weekly_report.model import (
     Shares,
 )
 from weekly_report.periods import Coverage, Period
+from weekly_report.sankey import WIDTH
 
 FOUR = (ACTIVE_USERS, NEW_USERS, NEXT_DAY_USERS, MINUTES_PER_USER)
 UPDATED = "Includes existing users who updated"
@@ -327,13 +330,13 @@ class NewUserFlowTest(unittest.TestCase):
                         Link(1, "<Map>", None, 3),
                     ),
                 ),
-                export_start=date(2027, 1, 1),
+                data_from=date(2027, 1, 1),
             )
         )
-        self.assertIn("4 new users, first four steps", found)
-        self.assertIn("&lt;Map&gt; <tspan>75%</tspan>", found)
+        self.assertIn("4 new users, first 4 steps", found)
+        self.assertRegex(found, r"&lt;Map&gt;</tspan> <tspan[^>]*>75%</tspan>")
         self.assertNotIn("<Map>", found)
-        self.assertIn("Left the app <tspan>25%</tspan>", found)
+        self.assertRegex(found, r"Left the app</tspan> <tspan[^>]*>25%</tspan>")
         self.assertIn('fill="#d9622b"', found)
         self.assertIn("1 Mar to 28 Mar 2027", found)
         self.assertNotIn("The export starts on", found)
@@ -365,22 +368,102 @@ class NewUserFlowTest(unittest.TestCase):
         self.assertEqual(flow_of(NewUserFlow()).count("The export has no data yet."), 2)
         self.assertEqual(report(app("first", analytics_section=section)).problems, [])
 
+    def test_a_missing_dataset_is_named(self):
+        found = flow_of(NewUserFlow(missing_dataset="myapp-12345.analytics_1"))
+        self.assertEqual(
+            found.count("There is no export dataset myapp-12345.analytics_1 yet."), 2
+        )
+
+    def test_days_the_export_does_not_hold_are_not_called_no_data_yet(self):
+        found = flow_of(NewUserFlow(data_from=START, not_held_until=MONTH.end))
+        said = f"The export does not hold the days up to {long_day(MONTH.end)}."
+        self.assertEqual(found.count(said), 2)
+        self.assertEqual(found.count("There is data from 1 Mar 2027."), 2)
+        self.assertNotIn("no data yet", found)
+
     def test_a_partly_covered_window_says_which_days_and_when_bars_show(self):
         found = flow_of(
             NewUserFlow(
                 FirstSession(Period(START, date(2027, 3, 9)), 0, ()),
-                export_start=START,
+                data_from=START,
+                shows_from=date(2027, 3, 16),
             )
         )
-        self.assertIn("The export starts on 1 Mar 2027, so this covers 9 of 28", found)
+        self.assertIn("There is data from 1 Mar 2027, so this covers 9 of 28", found)
         self.assertIn("once the export reaches 16 Mar 2027.", found)
+        self.assertNotIn("starts on", found)
+
+    def test_no_date_is_promised_when_there_is_none(self):
+        found = flow_of(NewUserFlow(FirstSession(MONTH, 0, ()), data_from=START))
+        self.assertIn("14 full days of data", found)
+        self.assertNotIn("once the export reaches", found)
+
+    def test_missing_days_and_those_left_out_are_said(self):
+        found = flow_of(
+            NewUserFlow(
+                FirstSession(MONTH, 0, (), missing=1),
+                LastSteps(OLDER, 3, 0, (), days=33, missing=4, left_out=5),
+                date(2027, 1, 1),
+            )
+        )
+        self.assertIn(
+            "1 day in this window has no data, so this covers 27 of 28", found
+        )
+        self.assertIn("4 days have no data, so this covers 33 of 35 days", found)
+        self.assertIn("5 new users are left out", found)
 
     def test_a_partly_covered_second_window_says_how_many_of_35_days(self):
         period = Period(START, date(2027, 3, 3))
         found = flow_of(
-            NewUserFlow(FirstSession(MONTH, 0, ()), LastSteps(period, 0, 0, ()), START)
+            NewUserFlow(
+                FirstSession(MONTH, 0, ()),
+                LastSteps(period, 0, 0, (), days=3),
+                START,
+            )
         )
         self.assertIn("covers 3 of 35 days", found)
+
+    def test_one_new_user_is_not_users(self):
+        everyone = flow_of(
+            NewUserFlow(
+                FirstSession(MONTH, 0, ()),
+                LastSteps(OLDER, 1, 0, (), days=35),
+                START,
+            )
+        )
+        self.assertIn("The one new user came back.", everyone)
+        gone = flow_of(
+            NewUserFlow(
+                FirstSession(MONTH, 0, ()),
+                LastSteps(OLDER, 1, 1, (("Saved a run", 1),), days=35),
+                START,
+            )
+        )
+        self.assertIn("1 of 1 new user had", gone)
+
+    def test_the_days_and_steps_counted_come_from_their_constants(self):
+        with patch.dict("weekly_report.render.GLOBALS", back_days=9, drawn_steps=3):
+            found = flow_of(
+                NewUserFlow(
+                    FirstSession(MONTH, 2, (Link(0, None, None, 2),)),
+                    LastSteps(OLDER, 2, 1, (("Saved a run", 1),), days=35),
+                    START,
+                )
+            )
+        self.assertIn("first 3 steps", found)
+        self.assertIn("in the 9 days after", found)
+
+    def test_without_a_drawing_the_two_cards_share_a_row(self):
+        for flow in (NewUserFlow(), NewUserFlow(FirstSession(MONTH, 0, ()))):
+            self.assertIn('<section class="card flow">', flow_of(flow))
+
+    def test_the_two_cards_are_kept_together(self):
+        found = flow_of(NewUserFlow())
+        self.assertRegex(
+            found,
+            r'(?s)<div class="newusers">\s*<section class="card flow">.*?'
+            r"The last thing they did.*?</section>\s*</div>",
+        )
 
     def test_a_failure_shows_and_is_a_problem(self):
         failed = Failure("Google Analytics, new users' first session", "403 Denied")
@@ -394,6 +477,25 @@ class NewUserFlowTest(unittest.TestCase):
         found = flow_of(None)
         self.assertNotIn("first session", found)
         self.assertNotIn("The last thing they did", found)
+
+
+class NewUserStyleTest(unittest.TestCase):
+    css = page(analytics()).split("<style>")[1].split("</style>")[0]
+
+    def test_the_last_step_bars_drop_the_empty_change_column(self):
+        self.assertIn(
+            ".hbars.gone .hb { grid-template-columns: var(--label) minmax(0, 1fr) 36px; }",
+            self.css,
+        )
+        self.assertNotRegex(self.css, r"\.hbars\.gone \{[^}]*--label")
+
+    def test_the_flow_labels_print_at_eight_and_a_half_points_or_more(self):
+        narrow = self.css.split("@media screen and (max-width: 900px), print {")[1]
+        size = float(
+            re.search(r"\.flow text\.label \{ font-size: ([\d.]+)px", narrow)[1]
+        )
+        printed_card = 188 / 25.4 * 96 - 30
+        self.assertGreaterEqual(size * printed_card / WIDTH * 0.75, 8.5)
 
 
 class AppWithoutAnalyticsTest(unittest.TestCase):

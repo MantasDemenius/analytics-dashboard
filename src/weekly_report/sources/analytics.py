@@ -630,13 +630,15 @@ def section(
     found = analytics(
         reader(app), today, period, app.analytics, lambda body: funnels()(body)
     )
-    return with_export(found, app.analytics, partial(analytics_export.reader, app))
+    read_export = partial(analytics_export.reader, app)
+    return with_export(found, app.analytics, read_export, today)
 
 
 def with_export[T](
     found: T,
     config: AnalyticsConfig,
     read_export: Callable[[], analytics_export.ExportReader],
+    today: date,
 ) -> T:
     """`found` with the charts from the BigQuery export, for an app whose config names one."""
     if config.export is None or not isinstance(found, Analytics):
@@ -644,7 +646,12 @@ def with_export[T](
     flow = chart(
         "new users' first session",
         lambda: analytics_export.flow(
-            read_export(), config.export, config.steps, found.coverage.covered.end
+            read_export(),
+            config.export,
+            config.steps,
+            found.coverage.covered.end,
+            today,
+            config.since,
         ),
     )
     return replace(found, new_user_flow=flow)
