@@ -109,7 +109,10 @@ class PathStepConfig:
     """One thing a new user can do, told by an event or a screen. `name` is what the flow calls
     it, and steps sharing a name are one there; `done` words it as the last thing somebody did.
     `when` narrows it to events carrying a parameter value, and `count` names the parameter
-    holding how many things the event was about."""
+    holding how many things the event was about.
+
+    Example journeys say `journey` in place of `name`, `journey_count` with its `{count}`
+    filled in when there is a count, `journey_one` for a count of 1, and mark `trouble`."""
 
     name: str
     done: str
@@ -117,6 +120,10 @@ class PathStepConfig:
     screens: tuple[str, ...] = ()
     when: ConditionConfig | None = None
     count: str | None = None
+    journey: str | None = None
+    journey_count: str | None = None
+    journey_one: str | None = None
+    trouble: bool = False
 
 
 @dataclass(frozen=True)
@@ -326,6 +333,12 @@ def _export(entry: Entry) -> ExportConfig:
     return ExportConfig(**found)
 
 
+def _plain(entry: Entry, name: str, wording: str) -> None:
+    """Refuses a wording that is printed as written and holds a brace."""
+    if set("{}") & set(wording):
+        raise entry.error(name, f"a wording with no braces: {wording!r}")
+
+
 def _path_step(entry: Entry) -> PathStepConfig:
     sources = {
         name: entry.strings(name)
@@ -335,17 +348,50 @@ def _path_step(entry: Entry) -> PathStepConfig:
     if not sources:
         raise ConfigError(f"{entry.path}: {entry.key} needs events or screens")
     when = entry.table("when", ConditionConfig)
+    texts = entry.texts("name", "done")
+    for name, wording in texts.items():
+        _plain(entry, name, wording)
+    optional = {
+        name: entry.text(name)
+        for name in ("count", "journey", "journey_count", "journey_one")
+        if name in entry.values
+    }
+    for name, wording in optional.items():
+        if name == "journey":
+            _plain(entry, name, wording)
+        elif name != "count" and set("{}") & set(wording.replace("{count}", "")):
+            raise entry.error(
+                name, f"a wording with no braces but {{count}}: {wording!r}"
+            )
+    if "journey_count" in optional:
+        if "count" not in optional:
+            raise ConfigError(
+                f"{entry.path}: {entry.key}.count is needed for journey_count"
+            )
+        if "{count}" not in optional["journey_count"]:
+            raise entry.error("journey_count", "a wording holding {count}")
+    if "journey_one" in optional and "journey_count" not in optional:
+        raise ConfigError(
+            f"{entry.path}: {entry.key}.journey_count is needed for journey_one"
+        )
+    trouble = entry.values.get("trouble", False)
+    if not isinstance(trouble, bool):
+        raise entry.error("trouble", "true or false")
     return PathStepConfig(
         when=ConditionConfig(**when.texts("parameter", "value")) if when else None,
-        count=entry.text("count") if "count" in entry.values else None,
+        trouble=trouble,
+        **optional,
         **sources,
-        **entry.texts("name", "done"),
+        **texts,
     )
 
 
 def _path(entry: Entry) -> tuple[PathStepConfig, ...]:
     steps = tuple(_path_step(each) for each in entry.entries("steps", PathStepConfig))
-    entry.unique("steps", (step.done for step in steps))
+    entry.unique(
+        "steps",
+        (done for done, _ in dict.fromkeys((step.done, step.name) for step in steps)),
+    )
     entry.unique(
         "steps",
         (

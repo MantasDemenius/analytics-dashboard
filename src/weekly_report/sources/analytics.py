@@ -5,6 +5,7 @@ first day and the day they were active, not from the API's cohort reports, whose
 same people differ with the length of the cohort.
 """
 
+import random
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import date, timedelta
@@ -631,7 +632,7 @@ def section(
         reader(app), today, period, app.analytics, lambda body: funnels()(body)
     )
     read_export = partial(analytics_export.reader, app)
-    return with_export(found, app.analytics, read_export, today)
+    return with_export(found, app.analytics, read_export, today, app.name)
 
 
 def with_export[T](
@@ -639,8 +640,12 @@ def with_export[T](
     config: AnalyticsConfig,
     read_export: Callable[[], analytics_export.ExportReader],
     today: date,
+    app: str,
 ) -> T:
-    """`found` with the charts from the BigQuery export, for an app whose config names one."""
+    """`found` with the charts from the BigQuery export, for an app whose config names one.
+
+    The example journeys are picked anew for each app and report period, and the same when a
+    report is built again."""
     if config.export is None or not isinstance(found, Analytics):
         return found
     flow = chart(
@@ -649,9 +654,13 @@ def with_export[T](
             read_export(),
             config.export,
             config.steps,
-            found.coverage.covered.end,
+            found.coverage.covered,
             today,
             config.since,
+            random.Random(
+                f"{app} {found.coverage.period.start} {found.coverage.period.end}"
+            ),
+            found.coverage.period,
         ),
     )
     return replace(found, new_user_flow=flow)

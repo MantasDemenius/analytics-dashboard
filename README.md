@@ -14,7 +14,8 @@ uv run weekly-report [--from YYYY-MM-DD --to YYYY-MM-DD] [--email] [--no-open]
 
 With no dates every source reports its newest complete Monday to Sunday week. `--email` prints the
 PDF and mails it; `--no-open` leaves the report closed. The command line prints only the period,
-the at a glance numbers, the problems and where the files went, never review or feedback text. It
+the at a glance numbers, the problems and where the files went, never review or feedback text or
+a new user's journey. It
 exits non-zero when a source, the PDF or the email fails.
 
 The weekly run is a Windows Task Scheduler task registered by `scripts/schedule_task.ps1`.

@@ -21,7 +21,10 @@ whose existing users are still updating to its first version with Analytics, too
 retention days and with data ending inside the range, an app with only some of the charts
 and one chart that failed, a funnel nobody entered and a feature nobody used, and an app with no Analytics.
 The export charts are built from made-up rows through the real source: a settled app, one whose
-export reaches only part of the way and nobody's 14 days are over, and one with no data yet.
+export reaches only part of the way and nobody's 14 days are over, one with no data yet and one
+with too few new users to read much into, shown as an older week built again with a day missing
+since. The settled app's example journeys are of six made-up users, one of them long, and
+between them the two apps with journeys of their own end every way a journey can.
 
 Run: uv run python scripts/render_sample.py
 """
@@ -680,66 +683,163 @@ FUNNEL_USERS = {
 }
 
 
-EXAMPLE_PATH = tuple(
-    PathStepConfig(name, done, events=(f"event_{index}",))
-    for index, (name, done) in enumerate(
-        (
-            ("Save a run", "Saved a run"),
-            ("Find a route", "Looked for a route"),
-            ("Find a route", "Found no route"),
-            ("Plan a week", "Planned a week"),
-            ("Look at the map", "Looked at the map"),
-            ("Settings and watch", "Settings or watch"),
-            ("Read the tips", "Read the tips"),
-            ("Share a route", "Shared a route"),
-        )
-    )
+EXAMPLE_PATH = (
+    PathStepConfig(
+        "Save a run",
+        "Saved a run",
+        events=("run_saved",),
+        count="km",
+        journey_count="Save {count} km",
+    ),
+    PathStepConfig("Find a route", "Looked for a route", events=("route_search",)),
+    PathStepConfig(
+        "Find a route",
+        "Found no route",
+        events=("route_search",),
+        journey="Find a route (none found)",
+        trouble=True,
+    ),
+    PathStepConfig(
+        "Plan a week",
+        "Planned a week",
+        events=("plan_saved",),
+        count="runs",
+        journey_count="Plan {count} runs",
+        journey_one="Plan 1 run",
+    ),
+    PathStepConfig("Look at the map", "Looked at the map", screens=("map",)),
+    PathStepConfig(
+        "Settings and watch",
+        "Settings or watch",
+        screens=("settings",),
+        journey="Settings",
+    ),
+    PathStepConfig("Read the tips", "Read the tips", screens=("tips",)),
+    PathStepConfig(
+        "Share a route",
+        "Shared a route",
+        events=("route_shared",),
+        count="routes",
+        journey_count="Share {count} routes",
+        journey_one="Share 1 route",
+    ),
+    PathStepConfig(
+        "Settings and watch",
+        "Settings or watch",
+        events=("sync_done",),
+        count="runs",
+        journey="Sync the watch",
+        journey_count="Sync {count} runs from the watch",
+    ),
+    PathStepConfig(
+        "Settings and watch",
+        "Sync failed",
+        events=("sync_failed",),
+        journey="Watch sync failed",
+        trouble=True,
+    ),
 )
-START_WEIGHTS = (40, 8, 6, 4, 24, 9, 5, 2)
-NEXT_WEIGHTS = (14, 18, 10, 22, 8, 8, 4, 10)
+START_WEIGHTS = (40, 8, 6, 4, 24, 9, 5, 2, 1, 1)
+NEXT_WEIGHTS = (14, 18, 10, 22, 8, 8, 4, 10, 4, 3)
+WEEK_JOURNEYS = (
+    (1, None, 240, ((4, None), (2, None), (2, None), (5, None))),
+    (1, 4, 720, ((0, 6), (3, 3), (3, 1), (7, 2))),
+    (2, 0, 40, ((4, None),)),
+    (3, None, 430, ((4, None), (2, None), (5, None), (8, None), (9, None))),
+    (4, None, 75, ()),
+    (
+        1,
+        1,
+        1080,
+        ((5, None), (8, 512), (0, 11), (3, 8), (4, None), (1, None), (7, 1))
+        + ((6, None), (4, None), (0, 5), (2, None), (3, 1)),
+    ),
+)
 
 
-def export_flow(first_table: date | None, a_day: int) -> NewUserFlow:
-    """Made-up new users, `a_day` of them, from `first_table` to two days before today."""
+OLDER_WEEK = Period(date(2026, 10, 5), date(2026, 10, 11))
+NO_TABLE = date(2026, 10, 20)
+OLDER_JOURNEYS = (
+    (0, None, 200, ((4, None), (3, 2))),
+    (1, None, 95, ((2, None),)),
+    (2, 3, 380, ((0, 4), (7, 1))),
+    (3, None, 50, ((9, None),)),
+)
+
+
+def export_flow(
+    first_table: date | None,
+    a_day: int,
+    week: tuple = (),
+    every: int = 1,
+    covered: Period = ANALYTICS_WEEK,
+    no_table: tuple[date, ...] = (),
+) -> NewUserFlow:
+    """Made-up new users, `a_day` of them each `every`th day, from `first_table` to two days
+    before today, without `no_table`. `week` replaces those of the `covered` week, each as days
+    into the week, days until they came back, seconds and (step, count) pairs."""
     draw = random.Random(7)
     last = ANALYTICS_TODAY - timedelta(days=2)
     tables = Period(first_table, last).days() if first_table else []
+    tables = [day for day in tables if day not in no_table]
 
     def cell(value):
         return {"v": value}
 
-    def steps() -> list:
-        if draw.random() < 0.13:
-            return []
-        kinds = draw.choices(range(len(EXAMPLE_PATH)), START_WEIGHTS)
-        while draw.random() < 0.72 and len(kinds) < 9:
-            kinds += draw.choices(range(len(EXAMPLE_PATH)), NEXT_WEIGHTS)
-        return [cell({"f": [cell(str(kind)), cell(None)]}) for kind in kinds]
-
-    rows = [
-        {
+    def row(day: date, back: int | None, seconds: int, taken) -> dict:
+        steps = [
+            cell({"f": [cell(str(kind)), cell(None if count is None else str(count))]})
+            for kind, count in taken
+        ]
+        return {
             "f": [
                 cell(f"{day:%Y%m%d}"),
-                cell(str(draw.randrange(1, 14)) if draw.random() < 0.2 else None),
-                cell("240"),
-                cell(steps()),
+                cell(None if back is None else str(back)),
+                cell(str(seconds)),
+                cell(steps),
             ]
         }
+
+    def made_up(day: date) -> dict:
+        kinds = []
+        if draw.random() >= 0.13:
+            kinds = draw.choices(range(len(EXAMPLE_PATH)), START_WEIGHTS)
+            while draw.random() < 0.72 and len(kinds) < 9:
+                kinds += draw.choices(range(len(EXAMPLE_PATH)), NEXT_WEIGHTS)
+        keen = 0.45 if {0, 3} & set(kinds) else 0.12
+        back = draw.randrange(1, 14) if draw.random() < keen else None
+        if back and day + timedelta(days=back) > last:
+            back = None
+        counted = [
+            (kind, draw.randrange(1, 9) if EXAMPLE_PATH[kind].count else None)
+            for kind in kinds
+        ]
+        return row(day, back, draw.randrange(20, 900), counted)
+
+    rows = [
+        made_up(day)
         for day in tables
+        if day.toordinal() % every == 0
+        and not (week and covered.start <= day <= covered.end)
         for _ in range(a_day)
+    ]
+    rows += [
+        row(covered.start + timedelta(days=into), back, seconds, taken)
+        for into, back, seconds, taken in week
     ]
 
     def queried(body: dict) -> list[dict]:
         first = body["queryParameters"][0]["parameterValue"]["value"]
-        return [row for row in rows if row["f"][0]["v"] >= first]
+        return [each for each in rows if each["f"][0]["v"] >= first]
 
     return analytics_export.flow(
         analytics_export.ExportReader(lambda: tables, queried),
         ExportConfig("myapp-12345", "analytics_123456789", "US"),
         EXAMPLE_PATH,
-        ANALYTICS_WEEK.end,
+        covered,
         ANALYTICS_TODAY,
         None,
+        random.Random(f"sample {first_table}"),
     )
 
 
@@ -902,7 +1002,7 @@ def sample() -> Report:
                 admob_section(SAMPLE_UNITS[:4], "EUR"),
                 replace(
                     analytics_section(480, 5),
-                    new_user_flow=export_flow(date(2026, 8, 1), 5),
+                    new_user_flow=export_flow(date(2026, 8, 1), 5, WEEK_JOURNEYS),
                 ),
             ),
             AppReport(
@@ -986,6 +1086,27 @@ def sample() -> Report:
                     choices=Failure(
                         "Google Analytics, How they train",
                         "400 customEvent:activity is not a valid dimension",
+                    ),
+                ),
+            ),
+            AppReport(
+                "Seventh App",
+                growth(flat_week(), swinging(BUCKET_WEEK, 20, 0.02, 20)),
+                listing(listing_visitors(380), rate=0.2),
+                reviews_section({}, 0),
+                vitals_section(crash=(1.09, 1.4), anr=(0.3, 0.3)),
+                crashlytics_section(99.1, 0, (), trend=1),
+                feedback_section((), (0, 0, 3, 1), unhandled=0),
+                admob_section((), "USD"),
+                replace(
+                    analytics_section(12, 1, charts={}),
+                    new_user_flow=export_flow(
+                        date(2026, 8, 1),
+                        1,
+                        OLDER_JOURNEYS,
+                        every=4,
+                        covered=OLDER_WEEK,
+                        no_table=(NO_TABLE,),
                     ),
                 ),
             ),

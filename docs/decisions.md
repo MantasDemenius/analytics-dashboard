@@ -419,7 +419,10 @@ calculation in Python on Google's public Firebase sample. Run it after any chang
 
 - **Why the export:** the Data API cannot follow one person through their first session.
 - **Config:** `[analytics.export]` and `[[analytics.steps]]`, both or neither. Steps sharing a name
-  are one step in the first session chart and stay apart in "last thing they did".
+  are one step in the first session chart and stay apart in "last thing they did". Tables of one
+  name may share a `done`, so a step can be split finer for journeys without changing either
+  chart. `journey` words a journey entry, `journey_count` and `journey_one` word it with a count,
+  `trouble` marks it. A wording holds no braces, except `{count}` in the two count wordings.
 - **One row per new user, with nothing that says who.** First day, days until the next session, the
   first session's seconds and its configured steps with an optional number each. No ID, device,
   country or time of day is selected.
@@ -434,10 +437,10 @@ calculation in Python on Google's public Firebase sample. Run it after any chang
 - **Order:** by event time, then bundle number, event name, step and count.
 - **Days are the export's table days**, the property's own, as in the rest of the section. The charts
   end with the newest table in the report's range, as Google publishes a table a day or two late.
-- **No table is not an error:** both cards say there is no data yet. A missing dataset in a project
-  that is there is named on both cards, so a typo shows, and becomes an error once `since` is more
+- **No table is not an error:** all four cards say there is no data yet. A missing dataset in a project
+  that is there is named on every one of them, so a typo shows, and becomes an error once `since` is more
   than 7 days past. BigQuery tells it apart from a missing project only by the message of its 404
-  ("Not found: Dataset"). Any other error costs these two cards only.
+  ("Not found: Dataset"). Any other error costs these four cards only.
 - **Tables expire and can be missing.** The oldest table is therefore worded "there is data from",
   never as the export's start. A report range older than every table says the export does not hold
   those days. A date for the last step card is promised only when it is still to come.
@@ -447,10 +450,35 @@ calculation in Python on Google's public Firebase sample. Run it after any chang
   session that runs past midnight. Nobody new and no return is counted from it.
 - **Windows:** first session, new users of 28 days. Last step, 35 days of new users whose 14 days are
   over. A window without all its days says so.
+- **Stayed or left** compares the same users as the last step card: came back against never. The
+  first table of a name counts everybody who did any table of that name, another `done` only its
+  own. Rows go by the biggest difference between the two shares, ties in config order, at most 8,
+  and the card names those left out. Under 10 users in either group it says they are only a few.
+  An empty group has no bars and no percent. It says that this is what goes together with
+  staying, not what causes it.
+- **Example journeys** are 6 users picked at random from those first seen in the report's own
+  days. The seed is the app's name and the report's period, and users are sorted before the pick,
+  so the same data gives the same people. Late data that changes a user's row can change the
+  pick when the report is built again, which is accepted. Repeated steps count once and their
+  counts add up. "steps" is the number of entries after that. 8 are drawn, the rest are counted. Time is rounded
+  minutes. No day reaches the page.
+- **A journey ends** with the day they came back, or "Left" only once all 14 days are read without
+  a new session. While those days are running it is "Not back yet", as that is what is known, and
+  once they are over with one missing "Can't tell, days are missing". In a normal weekly run
+  nobody from the report's days has 14 days over, so "Left" shows only for an older period.
+- **Journeys read returns past the report:** up to 14 days after its last day, where there are
+  tables, so an older week built again shows who came back and who left. The other three charts
+  keep their windows and numbers, which the export check proves.
+- **A single day of journeys is never dated as such.** The card then shows the report's week and
+  says how many of its days have no data.
+- **A journey is one person's steps,** so it is in the report and nowhere else: not in the logs,
+  not in the command line's output, and there is no history file. A row that cannot be read is
+  reported without quoting it.
 - **Drawing:** every percent is of all new users. Nobody who did a fourth step is shown leaving. The
   SVG is laid out in Python and written by the template. A long name takes two lines, and the
-  labels are larger in print and on narrow screens so that paper stays at 8.5 pt or more. The two
-  cards are never split across pages, and share a row when there is nothing to draw.
+  labels are larger in print and on narrow screens so that paper stays at 8.5 pt or more. The four
+  cards are never split across pages. With a first session drawn it and the journeys take the full
+  width and the other two share a row, otherwise all four sit two by two.
 
 ## Report layout
 

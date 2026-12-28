@@ -96,10 +96,17 @@ dataset = "analytics_123456789"
 location = "US"
 
 # One table per thing a new user can do. name is what the first session chart calls it, and
-# tables sharing a name are one step there. done words it as the last thing somebody did and is
-# used once. It is told by any of events or screens; what matches no table is left out. when
-# keeps only events carrying that parameter value, and wins over a table without it. count
-# names the event's parameter holding a number of things.
+# tables sharing a name are one step there. done words it as the last thing somebody did; only
+# tables of one name may share it. The first table of a name is its plain one: its row in
+# "Stayed or left" counts every table of the name, any other done only its own. It is told by
+# any of events or screens; what matches no table is left out. when keeps only events carrying
+# that parameter value, and wins over a table without it. count names the event's parameter
+# holding a number of things.
+#
+# The example journeys use name too, unless journey words the table apart. journey_count is used
+# instead when there is a count, with {count} replaced by it (repeats add up), and journey_one
+# when that count is 1. trouble = true marks a step where something went wrong. No wording
+# holds braces, apart from {count} in journey_count and journey_one.
 [[analytics.steps]]
 name = "Find a route"
 done = "Looked for a route"
@@ -110,12 +117,16 @@ name = "Find a route"
 done = "Found no route"
 events = ["route_search"]
 when = { parameter = "matches", value = "0" }
+journey = "Find a route (none found)"
+trouble = true
 
 [[analytics.steps]]
 name = "Share a route"
 done = "Shared a route"
 events = ["route_shared"]
 count = "routes"
+journey_count = "Share {count} routes"
+journey_one = "Share 1 route"
 
 [[analytics.steps]]
 name = "Plan a week"

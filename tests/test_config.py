@@ -31,9 +31,16 @@ EXAMPLE_PATH = (
         "Found no route",
         events=("route_search",),
         when=ConditionConfig("matches", "0"),
+        journey="Find a route (none found)",
+        trouble=True,
     ),
     PathStepConfig(
-        "Share a route", "Shared a route", events=("route_shared",), count="routes"
+        "Share a route",
+        "Shared a route",
+        events=("route_shared",),
+        count="routes",
+        journey_count="Share {count} routes",
+        journey_one="Share 1 route",
     ),
     PathStepConfig("Plan a week", "Looked at plans", screens=("plans", "plan_week")),
 )
@@ -109,8 +116,10 @@ EXPORT = (
 )
 
 
-def path_step(done: str = "Did it", rest: str = 'events = ["e"]') -> str:
-    return f'[[analytics.steps]]\nname = "n"\ndone = "{done}"\n{rest}\n'
+def path_step(
+    done: str = "Did it", rest: str = 'events = ["e"]', name: str = "n"
+) -> str:
+    return f'[[analytics.steps]]\nname = "{name}"\ndone = "{done}"\n{rest}\n'
 
 
 class ExampleConfigTest(unittest.TestCase):
@@ -265,6 +274,32 @@ class LoadAppsTest(unittest.TestCase):
         )
         self.assertEqual(found.export, ExportConfig("myapp-12345", "analytics_1", "US"))
 
+    def test_tables_of_one_name_may_share_done_and_word_journeys_apart(self):
+        found = self.load_analytics(
+            '[analytics]\nproperty = "1"\n'
+            + EXPORT
+            + path_step(
+                rest='events = ["e"]\ncount = "c"\njourney = "Ran"\n'
+                'journey_count = "Ran {count} km"\njourney_one = "Ran 1 km"'
+            )
+            + path_step(rest='events = ["f"]\ntrouble = true')
+        )
+        self.assertEqual(
+            found.steps,
+            (
+                PathStepConfig(
+                    "n",
+                    "Did it",
+                    events=("e",),
+                    count="c",
+                    journey="Ran",
+                    journey_count="Ran {count} km",
+                    journey_one="Ran 1 km",
+                ),
+                PathStepConfig("n", "Did it", events=("f",), trouble=True),
+            ),
+        )
+
     def test_a_bad_export_or_step_is_refused_by_name(self):
         condition = 'events = ["e"]\nwhen = {parameter = "p", value = "0"}'
         cases = {
@@ -286,11 +321,51 @@ class LoadAppsTest(unittest.TestCase):
                 "event e when p is 0 twice"
             ),
             EXPORT + path_step(rest='screens = ["s", "s"]'): "screen s twice",
-            EXPORT + path_step() + path_step(rest='events = ["f"]'): "Did it twice",
+            EXPORT
+            + path_step()
+            + path_step(rest='events = ["f"]').replace('"n"', '"m"'): "Did it twice",
+            EXPORT + path_step(rest='events = ["e"]\njourney = 1'): "journey",
+            EXPORT + path_step(rest='events = ["e"]\ntrouble = "yes"'): "trouble",
+            EXPORT + path_step(rest='events = ["e"]\njourney_count = "{count} km"'): (
+                "steps[0].count"
+            ),
+            EXPORT
+            + path_step(rest='events = ["e"]\ncount = "c"\njourney_count = "km"'): (
+                "steps[0].journey_count"
+            ),
+            EXPORT
+            + path_step(rest='events = ["e"]\ncount = "c"\njourney_one = "1 km"'): (
+                "steps[0].journey_count"
+            ),
         }
         for text, named in cases.items():
             with self.subTest(named):
                 self.assertIn(named, self.refused(text))
+
+    def test_a_stray_brace_or_placeholder_is_refused_with_its_text(self):
+        counted = 'events = ["e"]\ncount = "c"\n'
+        cases = (
+            ("journey_count", "A {count} {total} }", counted),
+            ("journey_count", "{count} km }", counted),
+            (
+                "journey_one",
+                "1 {total}",
+                counted + 'journey_count = "{count} km"\n',
+            ),
+            ("journey", "Ran {count}", 'events = ["e"]\n'),
+        )
+        for key, wording, rest in cases:
+            with self.subTest(wording):
+                found = self.refused(
+                    EXPORT + path_step(rest=f'{rest}{key} = "{wording}"')
+                )
+                self.assertIn(f"steps[0].{key}", found)
+                self.assertIn(wording, found)
+                self.assertIn(".toml", found)
+        for key in ("name", "done"):
+            with self.subTest(key):
+                text = path_step(**{key: "Ran {count}"})
+                self.assertIn("Ran {count}", self.refused(EXPORT + text))
 
     def test_a_bad_chart_entry_names_the_file_and_the_key(self):
         funnel = '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'

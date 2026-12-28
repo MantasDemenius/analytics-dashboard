@@ -85,12 +85,14 @@ VITAL_BARS = (
 )
 SCALE_PAST_THRESHOLD = 1.5
 SCALE_PAST_VALUE = 1.1
+FEW_USERS = 10
 GLOBALS = {
     "sankey": diagram,
     "first_session_days": FIRST_SESSION_DAYS,
     "last_steps_days": LAST_STEPS_FROM - LAST_STEPS_TO + 1,
     "back_days": BACK_DAYS,
     "drawn_steps": DRAWN_STEPS,
+    "few_users": FEW_USERS,
 }
 
 
