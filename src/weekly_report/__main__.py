@@ -21,6 +21,7 @@ from weekly_report.periods import Period, week_ending_by
 from weekly_report.render import render, summary, write
 from weekly_report.sources import (
     admob,
+    analytics,
     crashlytics,
     feedback,
     play_bucket,
@@ -131,6 +132,7 @@ APP_SECTIONS: dict[str, tuple[str, SectionBuilder]] = {
             *feedback.readers(app), today, period
         ),
     ),
+    "analytics": (analytics.SOURCE, analytics.section),
 }
 
 

@@ -1,9 +1,10 @@
 # analytics-dashboard
 
 A command line tool that pulls a week of metrics for the author's Android apps (Play Console,
-Crashlytics, Firestore feedback, AdMob), renders one HTML report with charts, prints it to PDF with
-headless Chrome and emails it through the Gmail API. Apps join through config; the keys are
-documented in `config.example/`. Decisions and their reasons are in `docs/decisions.md`.
+Crashlytics, Firestore feedback, AdMob, Google Analytics), renders one HTML report with charts,
+prints it to PDF with headless Chrome and emails it through the Gmail API. Apps join through config;
+the keys are documented in `config.example/`. Decisions and their reasons are in
+`docs/decisions.md`.
 
 ## Running it
 

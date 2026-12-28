@@ -217,10 +217,10 @@ h2 { font-size: 13px; font-weight: 650; letter-spacing: .02em; margin: 0; }
   <div class="apphead">
     <span class="av">{{ app.app | initials }}</span>
     <h2>{{ app.app }}</h2>
-    <nav class="nav">{% for each in sections %}<a href="#app-{{ app_index }}-{{ each.field }}">{{ each.title }}</a>{% endfor %}</nav>
+    <nav class="nav">{% for each in sections if app[each.field] is not none %}<a href="#app-{{ app_index }}-{{ each.field }}">{{ each.title }}</a>{% endfor %}</nav>
   </div>
   <div class="kpis">
-  {% for shown in figures(app, cards) %}
+  {% for shown in figures(app, carried(app, cards)) %}
     {% if shown is missing %}
     <div class="kpi missing{{ " failed" if shown.failed }}"><span class="l">{{ shown.label }}</span>
       <span class="v">–</span>
@@ -241,7 +241,7 @@ h2 { font-size: 13px; font-weight: 650; letter-spacing: .02em; margin: 0; }
     {% endif %}
   {% endfor %}
   </div>
-  {% for each in sections %}
+  {% for each in sections if app[each.field] is not none %}
   {% set section = app[each.field] %}
   <div class="grid" id="app-{{ app_index }}-{{ each.field }}">
   {% if section is failure %}

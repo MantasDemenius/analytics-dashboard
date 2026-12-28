@@ -21,6 +21,7 @@ from weekly_report.formatting import (
     before,
     count,
     crash_free,
+    minutes,
     money,
     percent,
     periods_of,
@@ -176,6 +177,11 @@ def figures(app: AppReport, headlines: tuple[Headline, ...]) -> list[Figure | Mi
     return [figure(each, getattr(app, each.section)) for each in headlines]
 
 
+def carried(app: AppReport, headlines: tuple[Headline, ...]) -> tuple[Headline, ...]:
+    """The headlines whose section this app has, leaving out one its config does not set up."""
+    return tuple(each for each in headlines if getattr(app, each.section) is not None)
+
+
 NEW_INSTALLS = Headline(
     "New installs", "growth", lambda growth: growth.installs, Better.UP
 )
@@ -282,6 +288,39 @@ AD_ECPM = Headline(
     change=Change(2, percent=True),
     unit=currency_of,
 )
+ACTIVE_USERS = Headline(
+    "Active users", "analytics", lambda analytics: analytics.active, Better.UP
+)
+NEW_USERS = Headline(
+    "New users",
+    "analytics",
+    lambda analytics: analytics.new,
+    Better.UP,
+    ORANGE,
+    note=lambda analytics: (
+        "Includes existing users who updated" if analytics.new_includes_updates else ""
+    ),
+)
+NEXT_DAY_USERS = Headline(
+    "Came back next day",
+    "analytics",
+    lambda analytics: analytics.next_day,
+    Better.UP,
+    TEAL,
+    shown=percent,
+    change=Change(1, " pts"),
+    note=lambda analytics: "Of 28 days of new users",
+)
+MINUTES_PER_USER = Headline(
+    "Minutes per user",
+    "analytics",
+    lambda analytics: analytics.minutes,
+    Better.UP,
+    GOLD,
+    shown=minutes,
+    change=Change(1, " min"),
+    comparable=has_both,
+)
 CARDS = (
     NEW_INSTALLS,
     UNINSTALLS,
@@ -291,6 +330,10 @@ CARDS = (
     CRASH_FREE_USERS,
     PLAY_CRASH_RATE,
     AD_EARNINGS,
+    ACTIVE_USERS,
+    NEW_USERS,
+    NEXT_DAY_USERS,
+    MINUTES_PER_USER,
 )
 GLANCE = (
     NET_GROWTH,
@@ -310,4 +353,5 @@ SECTIONS = (
     Section("crashlytics", "Crashlytics: issues", "crashlytics.html.j2"),
     Section("feedback", "User feedback", "feedback.html.j2"),
     Section("admob", "AdMob: ad earnings", "admob.html.j2"),
+    Section("analytics", "Analytics: how people use the app", "analytics.html.j2"),
 )

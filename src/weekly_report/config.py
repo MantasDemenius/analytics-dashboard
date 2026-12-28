@@ -2,6 +2,7 @@
 
 import tomllib
 from dataclasses import dataclass
+from datetime import date
 from pathlib import Path
 
 APPS_DIR = Path("config/apps")
@@ -28,6 +29,8 @@ class AppConfig:
     play_bucket: str
     feedback_collection: str
     service_account_key: Path
+    analytics_property: str | None = None
+    analytics_since: date | None = None
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,8 @@ def load_apps(apps_dir: Path = APPS_DIR) -> list[AppConfig]:
             AppConfig(
                 name=path.stem,
                 service_account_key=Path(data["service_account_key"]),
+                analytics_property=data.get("analytics_property"),
+                analytics_since=data.get("analytics_since"),
                 **{key: data[key] for key in APP_KEYS},
             )
         )

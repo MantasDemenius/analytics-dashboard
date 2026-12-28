@@ -236,7 +236,7 @@ if [[ -f config/admob-token.json && -f config/gmail-token.json ]]; then
   SHARED=0
   confirm "The shared AdMob and Gmail sign-ins are already set up. Redo them too?" && SHARED=1
 fi
-TOTAL_STAGES=$(( SHARED ? 10 : 7 ))
+TOTAL_STAGES=$(( SHARED ? 11 : 8 ))
 
 banner "Google setup for app '$APP' (read only)"
 
@@ -324,6 +324,26 @@ feedback_collection = "$FEEDBACK_COLLECTION"
 service_account_key = "$KEY_FILE"
 TOML
 printf '  %s✓ wrote%s %s\n' "$GREEN" "$RESET" "$APP_CONFIG"
+pause
+
+stage "Google Analytics (optional)"
+if confirm "Does a released version of this app send Google Analytics events?"; then
+  enable_api analyticsdata.googleapis.com "$FIREBASE_PROJECT"
+  open_url "https://analytics.google.com/analytics/web/#/admin"
+  step "Pick the app's property, then Property → Property details. Copy the property ID (top right, digits)."
+  ask ANALYTICS_PROPERTY "Property ID:"
+  write_env ANALYTICS_PROPERTY "$ANALYTICS_PROPERTY"
+  remember_identifier "$ANALYTICS_PROPERTY"
+  step "Property access management → + → Add users → paste $SERVICE_ACCOUNT_EMAIL"
+  step "Untick 'Notify new users by email', keep the role Viewer, Add."
+  until ask ANALYTICS_SINCE "Day the first version with Analytics came out (YYYY-MM-DD):" && [[ "$ANALYTICS_SINCE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]]; do
+    warn "Write it as YYYY-MM-DD."
+  done
+  write_env ANALYTICS_SINCE "$ANALYTICS_SINCE"
+  printf 'analytics_property = "%s"\nanalytics_since = %s\n' "$ANALYTICS_PROPERTY" "$ANALYTICS_SINCE" >> "$APP_CONFIG"
+else
+  note "The report leaves the Analytics section out for this app."
+fi
 pause
 
 if (( SHARED )); then

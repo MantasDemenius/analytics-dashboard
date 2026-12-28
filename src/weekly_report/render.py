@@ -17,8 +17,10 @@ from weekly_report.charts import (
     Series,
     daily_bars,
     monthly_bars,
+    retention_bars,
     sparkline,
     stacked_bars,
+    stacked_days,
     star_bars,
     trend_lines,
 )
@@ -48,6 +50,7 @@ from weekly_report.headlines import (
     Headline,
     Missing,
     Section,
+    carried,
     cell,
     figure,
     figures,
@@ -185,6 +188,8 @@ def render(
         "sparkline": sparkline,
         "daily_bars": daily_bars,
         "stacked_bars": stacked_bars,
+        "stacked_days": stacked_days,
+        "retention_bars": retention_bars,
         "monthly_bars": monthly_bars,
         "trend_lines": trend_lines,
         "star_bars": star_bars,
@@ -195,6 +200,7 @@ def render(
         "unit_series": unit_series,
         "BLUE": BLUE,
         "figures": figures,
+        "carried": carried,
         "vitals_bars": bars,
     }
     template = environment.get_template("report.html.j2")

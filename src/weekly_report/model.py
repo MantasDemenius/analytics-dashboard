@@ -319,8 +319,43 @@ class AdMob:
 
 
 @dataclass(frozen=True)
+class Retention:
+    """Of `users` new users whose `day`th day after their first is over, those active on it."""
+
+    day: int
+    users: float
+    returned: float
+
+    @property
+    def percent(self) -> float | None:
+        return self.returned / self.users * 100 if self.users else None
+
+
+@dataclass(frozen=True)
+class Analytics:
+    """Who uses the app, how long, and whether new users come back.
+
+    `new` holds the new users per day and `returning` everyone else active that day.
+    `next_day` is a level: the percent of 28 days of new users who came back the day after.
+    `retention` covers 12 weeks of new users per day counted. The two flags say that new users
+    may still hold existing ones who updated to the app's first version with Analytics.
+    """
+
+    coverage: Coverage
+    active: Metric
+    new: Metric
+    returning: tuple[Point, ...]
+    next_day: Metric
+    minutes: Metric
+    retention: tuple[Retention, ...]
+    new_includes_updates: bool = False
+    retention_includes_updates: bool = False
+
+
+@dataclass(frozen=True)
 class AppReport:
-    """One app's sections. Every field after `app` is a section or the Failure that replaced it."""
+    """One app's sections. Every field after `app` is a section or the Failure that replaced it;
+    `analytics` is None for an app that has none."""
 
     app: str
     growth: Growth | Unavailable | Failure
@@ -330,6 +365,7 @@ class AppReport:
     crashlytics: Crashlytics | Unavailable | Failure
     feedback: Feedback | Unavailable | Failure
     admob: AdMob | Unavailable | Failure
+    analytics: Analytics | Unavailable | Failure | None = None
 
     def failures(self) -> list[Failure]:
         sections = (getattr(self, f.name) for f in fields(self) if f.name != "app")

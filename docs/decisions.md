@@ -58,8 +58,9 @@ weekly report covering every app, built so later apps plug in through config.
   API refuses service accounts without it. Never the publishing key an app uses for releases.
 - **One config file per app** (agreed 2026-10-30): `config/apps/<app>.toml` names that app's
   Firebase project and app ID, package, Play report bucket, feedback collection and its own
-  service account key (`config/apps/<app>-service-account.json`). Each app's service account lives
-  in that app's own Firebase project, so no extra Cloud project exists. AdMob and Gmail belong to
+  service account key (`config/apps/<app>-service-account.json`), and optionally its Google Analytics
+  property. Each app's service account lives in that app's own Firebase project, so no extra Cloud
+  project exists. AdMob and Gmail belong to
   the author's Google accounts, not to an app, so every app shares two sign-ins through one OAuth
   client (`config/oauth-client.json`): `config/admob-token.json` (`admob.report` only) and
   `config/gmail-token.json` (`gmail.send` only), and `config/report.toml` holds the
@@ -74,7 +75,8 @@ weekly report covering every app, built so later apps plug in through config.
   `google-cloud-bigquery` (only if the Crashlytics API turns out unreadable with a service
   account and the BigQuery export becomes the fallback) and
   `google-analytics-data` (phase 2). Not added directly: `requests` (the Google clients pull it in
-  anyway), `pandas`, chart libraries.
+  anyway), `pandas`, chart libraries. The author agreed to both deferred packages on 2026-12-28, but
+  users and retention didn't need one: `google-api-python-client` already calls the GA4 Data API.
 - **Config is TOML**, read with the standard library's `tomllib`, so it needs no package.
 
 ## Phasing
@@ -82,7 +84,8 @@ weekly report covering every app, built so later apps plug in through config.
 1. **Phase 1:** Play, Crashlytics, Firestore feedback and AdMob. All of it works today with no app
    release.
 2. **Phase 2:** the Analytics section, after the first app ships `firebase_analytics`. That is its
-   own effort in the app's repo, and its data only starts from the release that adds it.
+   own effort in the app's repo, and its data only starts from the release that adds it. Started
+   2026-12-28 with users and retention.
 
 ## Metrics, and where each comes from
 
@@ -95,7 +98,7 @@ weekly report covering every app, built so later apps plug in through config.
 | Crashlytics | crash free users %, **every issue** (not a top N), new and regressed issues called out | Crashlytics REST API (`firebasecrashlytics` `v1alpha`), read with a service account. See "Crashlytics source" below |
 | Feedback | count and **full text of every new report**, both kinds (bug and feedback) | The app's Firestore feedback collection, read with a service account (client rules allow no reads) |
 | AdMob | how the ads are doing: earnings, impressions, eCPM, **per ad unit**, plus earnings growth over time | AdMob API. Needs a one time OAuth login as the author; AdMob does not accept service accounts |
-| Analytics (phase 2) | weekly and monthly active users, day 1 and day 7 retention, sessions per user, feature usage, first session funnel (open app to the app's first core action) | GA4 Data API |
+| Analytics (phase 2) | active and new users, retention, minutes per user; feature usage, funnels and a new user's first session still to come | GA4 Data API. See "Google Analytics" below |
 
 Not wanted: % of users on the latest version.
 
@@ -307,7 +310,8 @@ All of it is walked through by `scripts/setup_app.sh <app>`.
   different accounts, and a leaked AdMob token cannot send mail. Inviting the sending account to
   AdMob as a Reporter was tried and failed: AdMob refused the email as "already associated with an
   AdSense account", since a Google account can belong to only one AdSense or AdMob account.
-- GA4 (phase 2): add the service account as a viewer on the property.
+- GA4: the service account is a Viewer on the property, and the project has the Google Analytics Data
+  API enabled.
 
 ## AdMob report
 
@@ -346,6 +350,31 @@ scope `admob.report`), for the last 7 days:
   start leaves an hour's margin and the Sunday is complete. Separately, AdMob revises estimated
   earnings later, so a number can still move after the report.
 
+## Google Analytics
+
+Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Data API (`v1beta`, scope
+`analytics.readonly`; the service account is a Viewer on the property).
+
+- **Config:** `analytics_property` turns the section on. An app without it has no section, no cards
+  and no failure. `analytics_since` is the day its first version with Analytics came out.
+- **Active users are asked for per period,** never added up from days: a user active on three days is
+  one user. A report takes four date ranges at most, so 12 periods are three calls. With several
+  ranges the API adds the range's name to each row by itself; asking for `dateRange` is refused.
+- **Retention comes from one report of users by `firstSessionDate` and `date`,** not from the API's
+  cohort reports, where the same people gave a different count in a one week cohort than in a four
+  week one. From the one report every window adds up.
+- **Only new users whose day is over count:** day 7 looks at users who came at least 7 days before the
+  range's last day. Each bar says how many users it is of, or "too early".
+- **"Came back next day" covers 28 days of new users,** as the store rating does. With a few dozen new
+  users a week, one person moves a weekly number by two or three points.
+- **Existing users look new.** Whoever had the app before logs a first open when they update to the
+  first version with Analytics, and this API cannot tell them apart. For 28 days after
+  `analytics_since` the New users card says so, and the retention chart says so while its 12 weeks
+  reach into those days. The 28 days are a guess at how long most take to update.
+- **Freshness is not settled.** A Monday run shows the week that just ended, like the other fast
+  sources. Phones that were offline send their events late, so its last days may still rise.
+- Days are in the property's own time zone.
+
 ## Report layout
 
 Picked by the author on 2026-10-30 from three rendered prototypes: **the dashboard layout**. It
@@ -354,7 +383,8 @@ reads fastest, which is what a weekly glance needs.
 - Top: week range, generated time, and an "at a glance" table with one row per app (net growth,
   store rating, crash free users, crash rate, new feedback, ad earnings, each with its change).
 - Per app: eight number cards with a 12 week sparkline each (installs, uninstalls, net growth,
-  listing conversion, store rating, crash free users, Play crash rate, ad earnings), then cards
+  listing conversion, store rating, crash free users, Play crash rate, ad earnings), four more for an
+  app with Analytics (active users, new users, came back next day, minutes per user), then cards
   per section: daily installs and uninstalls, a 12 week trend, vitals bars against Play's bad
   behaviour thresholds with last week's tick, rating breakdown with every review, a table of every
   Crashlytics issue (new and regressed first), feedback cards, and AdMob per ad unit with stacked
@@ -491,6 +521,7 @@ src/weekly_report/
     crashlytics.py   Crashlytics reports
     feedback.py      Firestore user feedback
     admob.py         AdMob network reports
+    analytics.py     Google Analytics users, retention and time in the app
   formatting.py      how numbers and changes are written, and the texts that stand in
   headlines.py       Headline, the CARDS, GLANCE and SECTIONS registries, cells and figures
   charts.py          Chart.js configurations as plain dicts

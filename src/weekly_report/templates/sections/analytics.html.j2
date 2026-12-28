@@ -1,0 +1,12 @@
+{% import "macros.html.j2" as m with context %}
+<section class="card">
+  <header><h3>People using the app<span class="sub">per day</span></h3><span class="sub">{{ section.coverage.label() }}</span></header>
+  {{ m.chart(stacked_days(Series("Returning", section.returning), Series("New", section.new.series, ORANGE)), "Active users per day, returning and new", 1.9) }}
+</section>
+<section class="card">
+  <header><h3>Do new users come back?<span class="sub">last 12 weeks of new users</span></h3></header>
+  {% if section.retention_includes_updates %}
+  <p class="caution">Existing users count as new when they update to the first version with Analytics, so these are not only new people yet.</p>
+  {% endif %}
+  {{ m.chart(retention_bars(section.retention), "Share of new users who came back, by days since their first", 1.9) }}
+</section>

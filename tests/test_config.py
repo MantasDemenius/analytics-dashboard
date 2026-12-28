@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from datetime import date
 from pathlib import Path
 
 from weekly_report.config import (
@@ -26,6 +27,8 @@ class ExampleConfigTest(unittest.TestCase):
                     play_bucket="pubsite_prod_rev_01234567890123456789",
                     feedback_collection="feedback",
                     service_account_key=Path("config/apps/myapp-service-account.json"),
+                    analytics_property="123456789",
+                    analytics_since=date(2026, 1, 15),
                 )
             ],
         )
@@ -71,6 +74,13 @@ class LoadAppsTest(unittest.TestCase):
             load_apps(self.apps)
         self.assertIn("play_bucket", str(raised.exception))
         self.assertIn("first.toml", str(raised.exception))
+
+    def test_analytics_is_optional(self):
+        text = self.example_text().replace("analytics_", "# analytics_")
+        self.write_app("first", text)
+        [app] = load_apps(self.apps)
+        self.assertIsNone(app.analytics_property)
+        self.assertIsNone(app.analytics_since)
 
     def test_no_app_files_is_an_error(self):
         with self.assertRaises(ConfigError) as raised:

@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 from weekly_report.formatting import short_day
-from weekly_report.model import Point
+from weekly_report.model import Point, Retention
 
 BLUE = "#2a78d6"
 ORANGE = "#d9622b"
@@ -94,7 +94,7 @@ def legend(series: tuple[Series, ...]) -> dict:
 
 def bar_chart(
     series: tuple[Series, ...],
-    labels: list[str],
+    labels: list[str] | list[list[str]],
     stacked: bool = False,
     whole_numbers: bool = True,
 ) -> dict:
@@ -133,6 +133,30 @@ def stacked_bars(*series: Series) -> dict:
     """One layer per series, each period's money stacked into one bar."""
     labels = [short_day(point.day) for point in series[0].points]
     return bar_chart(series, labels, stacked=True, whole_numbers=False)
+
+
+def stacked_days(*series: Series) -> dict:
+    """One bar per day, a layer per series, a white line between the layers."""
+    labels = [day_label(point) for point in series[0].points]
+    config = bar_chart(series, labels, stacked=True)
+    for layer in config["data"]["datasets"]:
+        layer |= {"borderColor": "#ffffff", "borderWidth": {"top": 1}}
+    return config
+
+
+def retention_bars(retention: tuple[Retention, ...]) -> dict:
+    """The percent who came back per day counted, each labelled with how many users it is of."""
+    labels = [
+        [f"Day {each.day}", f"of {each.users:,.0f}" if each.users else "too early"]
+        for each in retention
+    ]
+    config = bar_chart((Series("Came back", ()),), labels, whole_numbers=False)
+    config["data"]["datasets"][0]["data"] = [
+        None if each.percent is None else round(each.percent, 1) for each in retention
+    ]
+    config["options"]["scales"]["y"]["title"] = {"display": True, "text": "%"}
+    config["options"]["scales"]["x"]["ticks"]["autoSkip"] = False
+    return config
 
 
 def monthly_bars(series: Series) -> dict:

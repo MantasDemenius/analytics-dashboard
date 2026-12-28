@@ -63,6 +63,10 @@ def rating(number: float) -> str:
     return f"{number:.2f}" if number else NONE
 
 
+def minutes(number: float) -> str:
+    return f"{number:.1f}"
+
+
 def money(number: float) -> str:
     return f"{number:,.2f}"
 

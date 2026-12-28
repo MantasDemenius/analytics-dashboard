@@ -11,6 +11,7 @@ from weekly_report.headlines import (
 from weekly_report.model import (
     AdMob,
     AdUnit,
+    Analytics,
     AppReport,
     Crashlytics,
     ErrorKind,
@@ -24,6 +25,7 @@ from weekly_report.model import (
     Point,
     Report,
     ReportKind,
+    Retention,
     Review,
     Reviews,
     Unavailable,
@@ -267,6 +269,31 @@ def admob(
     )
 
 
+ANALYTICS_WEEK = Period(date(2026, 10, 26), date(2026, 11, 1))
+RETENTION = tuple(
+    Retention(day, 400, returned)
+    for day, returned in ((1, 60), (2, 44), (3, 36), (7, 20), (14, 12), (28, 8))
+)
+
+
+def analytics(retention=RETENTION, updating=False, coverage=None):
+    coverage = coverage or Coverage(ANALYTICS_WEEK)
+    days = coverage.covered.days()
+    return Analytics(
+        coverage,
+        active=Metric(478, 461, trend=weekly_trend(478)),
+        new=Metric(
+            36, 33, series=tuple(Point(day, 5) for day in days), trend=weekly_trend(36)
+        ),
+        returning=tuple(Point(day, 90) for day in days),
+        next_day=Metric(15.4, 15.1, trend=weekly_trend(15.4)),
+        minutes=Metric(11.3, 11.9, trend=weekly_trend(11.3)),
+        retention=retention,
+        new_includes_updates=updating,
+        retention_includes_updates=updating,
+    )
+
+
 def app(
     name,
     growth_section=None,
@@ -276,6 +303,7 @@ def app(
     crashlytics_section=None,
     feedback_section=None,
     admob_section=None,
+    analytics_section=None,
 ):
     return AppReport(
         name,
@@ -286,6 +314,7 @@ def app(
         crashlytics() if crashlytics_section is None else crashlytics_section,
         feedback() if feedback_section is None else feedback_section,
         admob() if admob_section is None else admob_section,
+        analytics_section,
     )
 
 

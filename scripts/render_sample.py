@@ -16,6 +16,9 @@ on screen and are left out of the PDF.
 AdMob is built from made-up API shaped rows through the real parser: several ad units of
 different formats with unit days missing, a currency other than USD, a long unit list, data
 ending inside the range, an account with no traffic and 24 months of earnings.
+Analytics is built from made-up API shaped rows through the real source: a settled app, an app
+whose existing users are still updating to its first version with Analytics, too new for the later
+retention days and with data ending inside the range, and an app with no Analytics.
 
 Run: uv run python scripts/render_sample.py
 """
@@ -27,6 +30,7 @@ from pathlib import Path
 from weekly_report import pdf
 from weekly_report.model import (
     AdMob,
+    Analytics,
     AppReport,
     Crashlytics,
     ErrorKind,
@@ -50,7 +54,7 @@ from weekly_report.model import (
 )
 from weekly_report.periods import TREND_PERIODS, Coverage, Period
 from weekly_report.render import render, write
-from weekly_report.sources import admob
+from weekly_report.sources import admob, analytics
 from weekly_report.sources.crashlytics import sorted_issues
 
 OUT_DIR = Path("out/sample")
@@ -62,6 +66,8 @@ CRASHLYTICS_WEEK = REPORT_WEEK
 FEEDBACK_WEEK = REPORT_WEEK
 ADMOB_WEEK = REPORT_WEEK
 ADMOB_TODAY = date(2026, 11, 2)
+ANALYTICS_WEEK = REPORT_WEEK
+ANALYTICS_TODAY = date(2026, 11, 2)
 
 
 def swinging(
@@ -568,6 +574,60 @@ def admob_section(
     return admob.admob(read, today, ADMOB_WEEK)
 
 
+def analytics_section(
+    users: int, new: int, since: date | None = None, today: date = ANALYTICS_TODAY
+) -> Analytics | Unavailable:
+    """Made-up users from `since`, or from long before when there is none; about one new user
+    in seven comes back the next day and fewer each day after."""
+
+    def swing(day: date) -> float:
+        return (
+            1
+            + 0.25 * math.sin(day.toordinal() / 1.1)
+            + 0.1 * math.sin(day.toordinal() / 9)
+        )
+
+    def row(dimensions: list[str], *metrics: float) -> dict:
+        return {
+            "dimensionValues": [{"value": value} for value in dimensions],
+            "metricValues": [{"value": str(round(value))} for value in metrics],
+        }
+
+    def read(body: dict) -> list[dict]:
+        periods = [
+            Period(
+                max(date.fromisoformat(each["startDate"]), since or date.min),
+                date.fromisoformat(each["endDate"]),
+            )
+            if since is None or date.fromisoformat(each["endDate"]) >= since
+            else None
+            for each in body["dateRanges"]
+        ]
+        if not body["dimensions"]:
+            return [
+                row([each["name"]], users * swing(period.end), users * 640)
+                for each, period in zip(body["dateRanges"], periods, strict=True)
+                if period
+            ]
+        days = periods[0].days()
+        if len(body["dimensions"]) == 1:
+            return [
+                row([f"{day:%Y%m%d}"], users / 3 * swing(day), new * swing(day))
+                for day in days
+            ]
+        return [
+            row(
+                [f"{first:%Y%m%d}", f"{first + timedelta(days=after):%Y%m%d}"],
+                10 * new / (1 if after == 0 else 6 + after),
+            )
+            for first in days
+            for after in range(29)
+            if first + timedelta(days=after) <= days[-1]
+        ]
+
+    return analytics.analytics(read, today, ANALYTICS_WEEK, since)
+
+
 def flat_week() -> dict[date, float]:
     daily = swinging(BUCKET_WEEK, base=30, slope=0.05, this_week=34)
     previous = BUCKET_WEEK.previous().days()
@@ -604,6 +664,7 @@ def sample() -> Report:
                 crashlytics_section(98.2, 97.4, EXAMPLE_ISSUES),
                 feedback_section(EXAMPLE_FEEDBACK, (5, 5, 2, 7), unhandled=6),
                 admob_section(SAMPLE_UNITS[:4], "EUR"),
+                analytics_section(480, 5),
             ),
             AppReport(
                 "Second App",
@@ -639,6 +700,9 @@ def sample() -> Report:
                     grows=-0.003,
                     monthly_base=95000,
                 ),
+                analytics_section(
+                    60, 6, since=date(2026, 10, 19), today=date(2026, 10, 31)
+                ),
             ),
             AppReport(
                 "Third App",
@@ -659,6 +723,7 @@ def sample() -> Report:
                 Failure("Crashlytics", "403 Forbidden"),
                 Failure("Firestore feedback", "403 Forbidden"),
                 Failure("AdMob", "403 Forbidden"),
+                Failure("Google Analytics", "403 Forbidden"),
             ),
             AppReport(
                 "Fifth App",
@@ -669,6 +734,7 @@ def sample() -> Report:
                 Unavailable("Crashlytics", CRASHLYTICS_WEEK),
                 Unavailable("Firestore feedback", FEEDBACK_WEEK),
                 Unavailable("AdMob", ADMOB_WEEK),
+                Unavailable("Google Analytics", ANALYTICS_WEEK),
             ),
         ),
     )
