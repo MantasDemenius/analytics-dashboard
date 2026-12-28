@@ -116,8 +116,10 @@ EXPORT = (
 )
 
 
-def path_step(done: str = "Did it", rest: str = 'events = ["e"]') -> str:
-    return f'[[analytics.steps]]\nname = "n"\ndone = "{done}"\n{rest}\n'
+def path_step(
+    done: str = "Did it", rest: str = 'events = ["e"]', name: str = "n"
+) -> str:
+    return f'[[analytics.steps]]\nname = "{name}"\ndone = "{done}"\n{rest}\n'
 
 
 class ExampleConfigTest(unittest.TestCase):
@@ -339,6 +341,31 @@ class LoadAppsTest(unittest.TestCase):
         for text, named in cases.items():
             with self.subTest(named):
                 self.assertIn(named, self.refused(text))
+
+    def test_a_stray_brace_or_placeholder_is_refused_with_its_text(self):
+        counted = 'events = ["e"]\ncount = "c"\n'
+        cases = (
+            ("journey_count", "A {count} {total} }", counted),
+            ("journey_count", "{count} km }", counted),
+            (
+                "journey_one",
+                "1 {total}",
+                counted + 'journey_count = "{count} km"\n',
+            ),
+            ("journey", "Ran {count}", 'events = ["e"]\n'),
+        )
+        for key, wording, rest in cases:
+            with self.subTest(wording):
+                found = self.refused(
+                    EXPORT + path_step(rest=f'{rest}{key} = "{wording}"')
+                )
+                self.assertIn(f"steps[0].{key}", found)
+                self.assertIn(wording, found)
+                self.assertIn(".toml", found)
+        for key in ("name", "done"):
+            with self.subTest(key):
+                text = path_step(**{key: "Ran {count}"})
+                self.assertIn("Ran {count}", self.refused(EXPORT + text))
 
     def test_a_bad_chart_entry_names_the_file_and_the_key(self):
         funnel = '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'

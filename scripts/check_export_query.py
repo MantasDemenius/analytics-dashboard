@@ -6,11 +6,13 @@
 Runs the report's own query builder twice and exits non-zero on a difference: over a few made
 up events written into the query, one user per edge case, against rows worked out by hand; then
 over three weeks of the sample for one user in some, against the same rows worked out in Python
-from those users' raw events.
+from those users' raw events. Both are also run reading `BACK_DAYS` days further for returns,
+as the journeys need, which must change nothing but returns after the window.
 """
 
 import sys
 from collections import Counter
+from dataclasses import replace
 from datetime import date, timedelta
 
 from weekly_report.config import (
@@ -19,7 +21,7 @@ from weekly_report.config import (
     PathStepConfig,
     load_apps,
 )
-from weekly_report.model import NewUser, Step
+from weekly_report.model import BACK_DAYS, NewUser, Step
 from weekly_report.sources import analytics_export as export
 
 PROJECT, DATASET, LOCATION = (
@@ -28,6 +30,7 @@ PROJECT, DATASET, LOCATION = (
     "US",
 )
 FIRST, LAST = date(2018, 7, 1), date(2018, 7, 21)
+RETURNS_TO = LAST + timedelta(days=BACK_DAYS)
 ONE_IN = 2
 FEWEST_USERS = 150
 STEPS = (
@@ -201,7 +204,7 @@ def literal_events(cases: dict) -> str:
     return "\nUNION ALL\n".join(selects)
 
 
-def edge_body(cases: dict) -> dict:
+def edge_body(cases: dict, returns_to: date | None = None) -> dict:
     """The report's own query, reading the cases' events in place of the day tables."""
     body = export.query_body(
         "made-up",
@@ -211,6 +214,7 @@ def edge_body(cases: dict) -> dict:
         EDGE_FIRST,
         EDGE_LAST,
         through=EDGE_THROUGH,
+        returns_to=returns_to,
     )
     query = body["query"]
     for old, new in (
@@ -222,6 +226,17 @@ def edge_body(cases: dict) -> dict:
             raise SystemExit(f"the query no longer holds {old!r}")
         query = query.replace(old, new)
     return body | {"query": query}
+
+
+def known_by(users: list[NewUser], last: date) -> list[NewUser]:
+    """`users` as the days up to `last` tell them: a later return is not one yet."""
+    return [
+        replace(user, back_day=None)
+        if user.back_day is not None
+        and user.first_day + timedelta(days=user.back_day) > last
+        else user
+        for user in users
+    ]
 
 
 def check_edges(rows) -> None:
@@ -237,6 +252,11 @@ def check_edges(rows) -> None:
             print(f"  not expected: {user}")
         raise SystemExit(1)
     print(f"edge cases: {len(cases)} held")
+    further = export.new_users(rows(edge_body(cases, returns_to=EDGE_THROUGH)))
+    later = Counter(further) - found
+    if Counter(known_by(further, EDGE_LAST)) != found or later.total() != 1:
+        raise SystemExit("EDGE CASE FAILED: reading returns further")
+    print("edge cases reading a day further for returns: 1 return more, rest the same")
 
 
 RAW = f"""
@@ -249,7 +269,7 @@ SELECT user_pseudo_id, event_name, event_timestamp, IFNULL(event_bundle_sequence
     WHERE key IN UNNEST(['update_with_analytics', 'firebase_screen', 'content_type', 'score'])
   )
 FROM `{PROJECT}.{DATASET}.events_*`
-WHERE _TABLE_SUFFIX BETWEEN '{FIRST:%Y%m%d}' AND '{LAST:%Y%m%d}'
+WHERE _TABLE_SUFFIX BETWEEN '{FIRST:%Y%m%d}' AND '{RETURNS_TO:%Y%m%d}'
   AND user_pseudo_id IS NOT NULL
   AND MOD(FARM_FINGERPRINT(user_pseudo_id), {ONE_IN}) = 0
   AND user_pseudo_id IN (
@@ -337,6 +357,19 @@ def carried(users: list[NewUser]) -> tuple[list[int], int]:
     return counts, sum(user.seconds for user in users)
 
 
+def agree(what: str, one: list[NewUser], other: list[NewUser]) -> None:
+    only_one = Counter(one) - Counter(other)
+    only_other = Counter(other) - Counter(one)
+    if only_one or only_other:
+        print(
+            f"DIFFERENT, {what}: {only_one.total()} rows only in the first, "
+            f"{only_other.total()} only in the second"
+        )
+        for user in (*list(only_one)[:2], *list(only_other)[:2]):
+            print(f"  {user}")
+        raise SystemExit(1)
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
@@ -352,13 +385,23 @@ def main() -> None:
         return export.query_rows(client, job_project, body)
 
     check_edges(rows)
-    queried = export.new_users(
-        rows(
-            export.query_body(
-                PROJECT, DATASET, LOCATION, STEPS, FIRST, LAST, one_in=ONE_IN
-            )
+
+    def sample(returns_to: date) -> list[NewUser]:
+        body = export.query_body(
+            PROJECT,
+            DATASET,
+            LOCATION,
+            STEPS,
+            FIRST,
+            LAST,
+            one_in=ONE_IN,
+            through=LAST + timedelta(days=1),
+            returns_to=returns_to,
         )
-    )
+        return export.new_users(rows(body))
+
+    queried = sample(LAST)
+    further = sample(RETURNS_TO)
     raw = rows(
         {
             "query": RAW,
@@ -368,7 +411,21 @@ def main() -> None:
         }
     )
     events = events_by_user(raw)
-    expected = [found for each in events.values() if (found := worked_out(each))]
+    expected_further = [
+        found
+        for each in events.values()
+        if (found := worked_out(each)) and found.first_day <= LAST
+    ]
+    through = f"{LAST + timedelta(days=1):%Y%m%d}"
+    expected = known_by(
+        [
+            found
+            for each in events.values()
+            if (found := worked_out([event for event in each if event[3] <= through]))
+            and found.first_day <= LAST
+        ],
+        LAST,
+    )
 
     kinds = Counter(step.kind for user in queried for step in user.steps)
     print(f"raw events {len(raw)} of {len(events)} users")
@@ -382,17 +439,16 @@ def main() -> None:
     print(f"counts carried: query {len(counts)} adding up to {sum(counts)}, ", end="")
     print(f"Python {len(other_counts)} adding up to {sum(other_counts)}")
     print(f"first session seconds: query {seconds}, Python {other_seconds}")
-    difference = Counter(queried) - Counter(expected)
-    missing = Counter(expected) - Counter(queried)
-    if difference or missing:
-        print(
-            f"DIFFERENT: {difference.total()} rows only from the query, "
-            f"{missing.total()} only from Python"
-        )
-        for label, found in (("query", difference), ("Python", missing)):
-            for user in list(found)[:2]:
-                print(f"  {label}: {user}")
-        raise SystemExit(1)
+    later = (Counter(further) - Counter(queried)).total()
+    print(
+        f"reading returns to {RETURNS_TO}: new users {len(further)}, "
+        f"came back {sum(user.came_back for user in further)}, rows changed {later}"
+    )
+    agree("query and Python", queried, expected)
+    agree("reading further, query and Python", further, expected_further)
+    agree("the other charts' rows", known_by(further, LAST), queried)
+    if not later:
+        raise SystemExit("no later return, so reading further proves nothing")
     if len(queried) < FEWEST_USERS or len(kinds) < len(STEPS) or not counts:
         raise SystemExit("too little compared to prove anything")
     print("SAME")

@@ -2,7 +2,7 @@ import json
 import random
 import re
 import unittest
-from dataclasses import fields
+from dataclasses import fields, replace
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -196,6 +196,16 @@ class ComparedTest(unittest.TestCase):
                 "Looked at the map",
                 "Planned a week",
             ],
+        )
+
+    def test_equal_differences_keep_config_order_whatever_floats_say(self):
+        stayed = [user(*kinds, back=1) for kinds in [(SAVE, LOOK)] * 2]
+        stayed += [user(LOOK, back=1), *[user(back=1)] * 7]
+        left = [user(LOOK), *[user()] * 9]
+        rows, _ = compared(*stayed, *left)
+        self.assertEqual(
+            [(row.label, row.back, row.gone) for row in rows],
+            [("Looked at the map", 3, 1), ("Saved a run", 2, 0)],
         )
 
     def test_shares_are_compared_and_not_counts(self):
@@ -539,7 +549,7 @@ class QueryTest(unittest.TestCase):
         )[1]
         self.assertRegex(counted, r"session > 0\b")
         self.assertIn("name = 'session_start'", counted)
-        self.assertIn("day <= @last_day", counted)
+        self.assertIn("day <= @back_to", counted)
 
     def test_steps_go_in_as_parameters_and_not_into_the_sql(self):
         body = self.body()
@@ -676,10 +686,19 @@ class FlowTest(unittest.TestCase):
 
         def rows(body):
             self.bodies.append(body)
+            values = query_values(body)
+            back_to = values.get("back_to", values["last_day"])
+
+            def read_back(each):
+                if each.back_day is None:
+                    return None
+                day = each.first_day + timedelta(days=each.back_day)
+                return str(each.back_day) if f"{day:%Y%m%d}" <= back_to else None
+
             return [
                 response_row(
                     f"{each.first_day:%Y%m%d}",
-                    None if each.back_day is None else str(each.back_day),
+                    read_back(each),
                     str(each.seconds),
                     *((str(step.kind), None) for step in each.steps),
                 )
@@ -749,10 +768,12 @@ class FlowTest(unittest.TestCase):
         self.flow(self.days(date(2027, 3, 1)))
         [second] = map(query_values, self.bodies)
         self.assertEqual(
-            (first["last_table"], first["last_day"]), ("20270329", "20270328")
+            (first["last_table"], first["last_day"], first["back_to"]),
+            ("20270331", "20270328", "20270331"),
         )
         self.assertEqual(
-            (second["last_table"], second["last_day"]), ("20270328", "20270328")
+            (second["last_table"], second["last_day"], second["back_to"]),
+            ("20270328", "20270328", "20270328"),
         )
 
     def test_a_missing_dataset_is_named_for_a_week(self):
@@ -838,6 +859,62 @@ class FlowTest(unittest.TestCase):
             found.last_steps.compared,
             (Compared("Looked at the map", 0, 1), Compared("Saved a run", 1, 0)),
         )
+
+    def older(self, users=(), tables_to=LAST, holes=()):
+        """The report of the week that ended 20 days before `LAST`."""
+        have = [
+            day for day in self.days(date(2027, 1, 1), tables_to) if day not in holes
+        ]
+        return self.flow(have, users, until=LAST - timedelta(days=20))
+
+    def test_returns_are_read_up_to_14_days_past_the_reports_days(self):
+        self.older(tables_to=LAST + timedelta(days=5))
+        [values] = map(query_values, self.bodies)
+        end = LAST - timedelta(days=6)
+        self.assertEqual(
+            (values["back_to"], values["last_table"], values["last_day"]),
+            (f"{end:%Y%m%d}", f"{end:%Y%m%d}", f"{LAST - timedelta(days=20):%Y%m%d}"),
+        )
+
+    def test_a_return_after_the_reports_days_ends_a_journey(self):
+        new = NewUser(LAST - timedelta(days=20), 9, 60)
+        [found] = self.older([new]).journeys.journeys
+        self.assertEqual((found.ending, found.back_day), (Ending.CAME_BACK, 9))
+
+    def test_an_older_report_shows_who_left(self):
+        new = NewUser(LAST - timedelta(days=20), None, 60)
+        [found] = self.older([new]).journeys.journeys
+        self.assertEqual(found.ending, Ending.LEFT)
+
+    def test_days_over_with_one_missing_are_not_still_running(self):
+        new = NewUser(LAST - timedelta(days=20), None, 60)
+        hole = LAST - timedelta(days=6)
+        [found] = self.older([new], holes=(hole,)).journeys.journeys
+        self.assertEqual(found.ending, Ending.UNKNOWN)
+
+    def test_reading_returns_further_changes_no_other_chart(self):
+        users = [
+            user(SAVE, first=LAST - timedelta(days=offset), back=back)
+            for offset, back in ((20, 14), (35, 1), (35, None), (50, 3))
+        ]
+        short = self.older(users, tables_to=LAST - timedelta(days=20))
+        long = self.older(users)
+        self.assertEqual(replace(long, journeys=None), replace(short, journeys=None))
+
+    def test_somebody_with_a_missing_day_is_not_compared(self):
+        hole = LAST - timedelta(days=10)
+        have = [day for day in self.days(date(2027, 1, 1)) if day != hole]
+        users = [
+            user(LOOK, first=hole - timedelta(days=5)),
+            user(SAVE, first=hole - timedelta(days=15)),
+        ]
+        found = self.flow(have, users)
+        self.assertEqual(found.last_steps.compared, (Compared("Saved a run", 0, 1),))
+
+    def test_a_single_day_of_journeys_is_shown_as_the_reports_week(self):
+        week = Period(LAST - timedelta(days=6), LAST)
+        found = self.flow(self.days(date(2027, 1, 1), week.start))
+        self.assertEqual((found.journeys.period, found.journeys.missing), (week, 6))
 
     def test_edges_of_both_windows(self):
         def first(offset):

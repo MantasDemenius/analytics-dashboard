@@ -333,6 +333,12 @@ def _export(entry: Entry) -> ExportConfig:
     return ExportConfig(**found)
 
 
+def _plain(entry: Entry, name: str, wording: str) -> None:
+    """Refuses a wording that is printed as written and holds a brace."""
+    if set("{}") & set(wording):
+        raise entry.error(name, f"a wording with no braces: {wording!r}")
+
+
 def _path_step(entry: Entry) -> PathStepConfig:
     sources = {
         name: entry.strings(name)
@@ -342,11 +348,21 @@ def _path_step(entry: Entry) -> PathStepConfig:
     if not sources:
         raise ConfigError(f"{entry.path}: {entry.key} needs events or screens")
     when = entry.table("when", ConditionConfig)
+    texts = entry.texts("name", "done")
+    for name, wording in texts.items():
+        _plain(entry, name, wording)
     optional = {
         name: entry.text(name)
         for name in ("count", "journey", "journey_count", "journey_one")
         if name in entry.values
     }
+    for name, wording in optional.items():
+        if name == "journey":
+            _plain(entry, name, wording)
+        elif name != "count" and set("{}") & set(wording.replace("{count}", "")):
+            raise entry.error(
+                name, f"a wording with no braces but {{count}}: {wording!r}"
+            )
     if "journey_count" in optional:
         if "count" not in optional:
             raise ConfigError(
@@ -366,7 +382,7 @@ def _path_step(entry: Entry) -> PathStepConfig:
         trouble=trouble,
         **optional,
         **sources,
-        **entry.texts("name", "done"),
+        **texts,
     )
 
 

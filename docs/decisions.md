@@ -422,7 +422,7 @@ calculation in Python on Google's public Firebase sample. Run it after any chang
   are one step in the first session chart and stay apart in "last thing they did". Tables of one
   name may share a `done`, so a step can be split finer for journeys without changing either
   chart. `journey` words a journey entry, `journey_count` and `journey_one` word it with a count,
-  `trouble` marks it.
+  `trouble` marks it. A wording holds no braces, except `{count}` in the two count wordings.
 - **One row per new user, with nothing that says who.** First day, days until the next session, the
   first session's seconds and its configured steps with an optional number each. No ID, device,
   country or time of day is selected.
@@ -458,13 +458,19 @@ calculation in Python on Google's public Firebase sample. Run it after any chang
   staying, not what causes it.
 - **Example journeys** are 6 users picked at random from those first seen in the report's own
   days. The seed is the app's name and the report's period, and users are sorted before the pick,
-  so a rebuilt report shows the same people. Repeated steps count once and their counts add up.
-  "steps" is the number of entries after that. 8 are drawn, the rest are counted. Time is rounded
+  so the same data gives the same people. Late data that changes a user's row can change the
+  pick when the report is built again, which is accepted. Repeated steps count once and their
+  counts add up. "steps" is the number of entries after that. 8 are drawn, the rest are counted. Time is rounded
   minutes. No day reaches the page.
 - **A journey ends** with the day they came back, or "Left" only once all 14 days are read without
-  a new session. Until then it is "Too early to tell", and with a day missing "Can't tell, days are
-  missing". In a normal weekly run nobody from the report's days has 14 days over, so "Left" shows
-  only for an older period.
+  a new session. While those days are running it is "Not back yet", as that is what is known, and
+  once they are over with one missing "Can't tell, days are missing". In a normal weekly run
+  nobody from the report's days has 14 days over, so "Left" shows only for an older period.
+- **Journeys read returns past the report:** up to 14 days after its last day, where there are
+  tables, so an older week built again shows who came back and who left. The other three charts
+  keep their windows and numbers, which the export check proves.
+- **A single day of journeys is never dated as such.** The card then shows the report's week and
+  says how many of its days have no data.
 - **A journey is one person's steps,** so it is in the report and nowhere else: not in the logs,
   not in the command line's output, and there is no history file. A row that cannot be read is
   reported without quoting it.

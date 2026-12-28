@@ -22,8 +22,9 @@ retention days and with data ending inside the range, an app with only some of t
 and one chart that failed, a funnel nobody entered and a feature nobody used, and an app with no Analytics.
 The export charts are built from made-up rows through the real source: a settled app, one whose
 export reaches only part of the way and nobody's 14 days are over, one with no data yet and one
-with too few new users to read much into. The settled app's example journeys are of six made-up
-users of each kind, one of them long.
+with too few new users to read much into, shown as an older week built again with a day missing
+since. The settled app's example journeys are of six made-up users, one of them long, and
+between them the two apps with journeys of their own end every way a journey can.
 
 Run: uv run python scripts/render_sample.py
 """
@@ -756,18 +757,31 @@ WEEK_JOURNEYS = (
 )
 
 
+OLDER_WEEK = Period(date(2026, 10, 5), date(2026, 10, 11))
+NO_TABLE = date(2026, 10, 20)
+OLDER_JOURNEYS = (
+    (0, None, 200, ((4, None), (3, 2))),
+    (1, None, 95, ((2, None),)),
+    (2, 3, 380, ((0, 4), (7, 1))),
+    (3, None, 50, ((9, None),)),
+)
+
+
 def export_flow(
     first_table: date | None,
     a_day: int,
     week: tuple = (),
     every: int = 1,
+    covered: Period = ANALYTICS_WEEK,
+    no_table: tuple[date, ...] = (),
 ) -> NewUserFlow:
     """Made-up new users, `a_day` of them each `every`th day, from `first_table` to two days
-    before today. `week` replaces those of the report's week, each as days into the week, days
-    until they came back, seconds and (step, count) pairs."""
+    before today, without `no_table`. `week` replaces those of the `covered` week, each as days
+    into the week, days until they came back, seconds and (step, count) pairs."""
     draw = random.Random(7)
     last = ANALYTICS_TODAY - timedelta(days=2)
     tables = Period(first_table, last).days() if first_table else []
+    tables = [day for day in tables if day not in no_table]
 
     def cell(value):
         return {"v": value}
@@ -794,6 +808,8 @@ def export_flow(
                 kinds += draw.choices(range(len(EXAMPLE_PATH)), NEXT_WEIGHTS)
         keen = 0.45 if {0, 3} & set(kinds) else 0.12
         back = draw.randrange(1, 14) if draw.random() < keen else None
+        if back and day + timedelta(days=back) > last:
+            back = None
         counted = [
             (kind, draw.randrange(1, 9) if EXAMPLE_PATH[kind].count else None)
             for kind in kinds
@@ -803,11 +819,12 @@ def export_flow(
     rows = [
         made_up(day)
         for day in tables
-        if day.toordinal() % every == 0 and not (week and day >= ANALYTICS_WEEK.start)
+        if day.toordinal() % every == 0
+        and not (week and covered.start <= day <= covered.end)
         for _ in range(a_day)
     ]
     rows += [
-        row(ANALYTICS_WEEK.start + timedelta(days=into), back, seconds, taken)
+        row(covered.start + timedelta(days=into), back, seconds, taken)
         for into, back, seconds, taken in week
     ]
 
@@ -819,7 +836,7 @@ def export_flow(
         analytics_export.ExportReader(lambda: tables, queried),
         ExportConfig("myapp-12345", "analytics_123456789", "US"),
         EXAMPLE_PATH,
-        ANALYTICS_WEEK,
+        covered,
         ANALYTICS_TODAY,
         None,
         random.Random(f"sample {first_table}"),
@@ -1083,7 +1100,14 @@ def sample() -> Report:
                 admob_section((), "USD"),
                 replace(
                     analytics_section(12, 1, charts={}),
-                    new_user_flow=export_flow(date(2026, 8, 1), 1, every=4),
+                    new_user_flow=export_flow(
+                        date(2026, 8, 1),
+                        1,
+                        OLDER_JOURNEYS,
+                        every=4,
+                        covered=OLDER_WEEK,
+                        no_table=(NO_TABLE,),
+                    ),
                 ),
             ),
             AppReport(

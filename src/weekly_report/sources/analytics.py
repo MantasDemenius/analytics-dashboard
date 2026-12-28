@@ -660,6 +660,7 @@ def with_export[T](
             random.Random(
                 f"{app} {found.coverage.period.start} {found.coverage.period.end}"
             ),
+            found.coverage.period,
         ),
     )
     return replace(found, new_user_flow=flow)

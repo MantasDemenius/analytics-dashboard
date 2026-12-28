@@ -105,7 +105,8 @@ location = "US"
 #
 # The example journeys use name too, unless journey words the table apart. journey_count is used
 # instead when there is a count, with {count} replaced by it (repeats add up), and journey_one
-# when that count is 1. trouble = true marks a step where something went wrong.
+# when that count is 1. trouble = true marks a step where something went wrong. No wording
+# holds braces, apart from {count} in journey_count and journey_one.
 [[analytics.steps]]
 name = "Find a route"
 done = "Looked for a route"

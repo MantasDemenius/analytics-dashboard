@@ -1,6 +1,7 @@
 import unittest
 from dataclasses import replace
 from datetime import date, timedelta
+from unittest.mock import patch
 
 from test_analytics import TODAY, WEEK, FakeProperty, build, day, row
 
@@ -17,7 +18,13 @@ from weekly_report.config import (
     SearchesConfig,
     StepConfig,
 )
-from weekly_report.model import Failure, FunnelStep, Metric, Share
+from weekly_report.model import (
+    Failure,
+    FunnelStep,
+    Metric,
+    NewUserFlow,
+    Share,
+)
 from weekly_report.periods import Coverage, Period
 from weekly_report.sources import analytics
 from weekly_report.sources.analytics_export import ExportReader
@@ -520,6 +527,31 @@ class ExportTest(unittest.TestCase):
             )
         self.assertIsInstance(after.new_user_flow, Failure)
         self.assertEqual(replace(after, new_user_flow=None), before)
+
+    def draws(self, app: str, coverage: Coverage) -> float:
+        """The first number of the random source the journeys are picked with."""
+        with patch.object(
+            analytics.analytics_export, "flow", return_value=NewUserFlow()
+        ) as flow:
+            analytics.with_export(
+                replace(self.found(), coverage=coverage),
+                self.config,
+                lambda: None,
+                TODAY,
+                app,
+            )
+        return flow.call_args.args[6].random()
+
+    def test_the_pick_is_the_same_for_the_same_app_and_report_period(self):
+        week = Period(day(8), day(2))
+        short = Period(day(8), day(3))
+        cut = Coverage(week, day(4))
+        self.assertEqual(self.draws("first", cut), self.draws("first", cut))
+        self.assertNotEqual(self.draws("first", cut), self.draws("second", cut))
+        self.assertNotEqual(
+            self.draws("first", cut),
+            self.draws("first", Coverage(short, day(4))),
+        )
 
     def test_an_app_without_an_export_is_not_asked(self):
         before = self.found()

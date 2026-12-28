@@ -162,7 +162,7 @@ per_user AS (
   SELECT
     ANY_VALUE(first_day) AS first_day,
     MIN(IF(
-      session > 0 AND name = 'session_start' AND day <= @last_day, day, NULL
+      session > 0 AND name = 'session_start' AND day <= @back_to, day, NULL
     )) AS back,
     DIV(
       MAX(IF(session = 0, ts, NULL)) - MIN(IF(session = 0, ts, NULL)), 1000000
@@ -264,11 +264,13 @@ def query_body(
     last: date,
     one_in: int = 1,
     through: date | None = None,
+    returns_to: date | None = None,
 ) -> dict:
     """The `jobs.query` body over the day tables `first` to `last`, for users new in those days.
-    A later `through` reads on to it, only to finish their sessions. `project` and `dataset` go
-    into the SQL, as a table name cannot be a parameter; the config has checked both. `one_in`
-    keeps a fixed one in so many users, for checking the query on a large export."""
+    A later `through` reads on to it, only to finish their sessions, and a later `returns_to`
+    also to see them come back up to that day. `project` and `dataset` go into the SQL, as a
+    table name cannot be a parameter; the config has checked both. `one_in` keeps a fixed one in
+    so many users, for checking the query on a large export."""
     return {
         "query": QUERY.replace("{table}", f"{project}.{dataset}.events_*"),
         "useLegacySql": False,
@@ -278,8 +280,13 @@ def query_body(
         "parameterMode": "NAMED",
         "queryParameters": [
             scalar("first_table", "STRING", f"{first:%Y%m%d}"),
-            scalar("last_table", "STRING", f"{through or last:%Y%m%d}"),
+            scalar(
+                "last_table",
+                "STRING",
+                f"{max(through or last, returns_to or last):%Y%m%d}",
+            ),
             scalar("last_day", "STRING", f"{last:%Y%m%d}"),
+            scalar("back_to", "STRING", f"{returns_to or last:%Y%m%d}"),
             scalar("gap", "INT64", SESSION_GAP_MINUTES * 60 * 1_000_000),
             scalar("one_in", "INT64", one_in),
             strings("background", BACKGROUND_EVENTS),
@@ -398,10 +405,9 @@ def compared(
         for done in dict.fromkeys(step.done for step in steps)
     ]
 
-    def difference(row: Compared) -> float:
-        stayed = row.back / len(back) if back else 0
-        left = row.gone / len(gone) if gone else 0
-        return abs(stayed - left)
+    def difference(row: Compared) -> int:
+        """The gap between the two shares, in whole numbers so that equal gaps tie."""
+        return abs(row.back * max(len(gone), 1) - row.gone * max(len(back), 1))
 
     ordered = sorted(
         (row for row in rows if row.back or row.gone), key=difference, reverse=True
@@ -443,13 +449,13 @@ def journey(user: NewUser, steps: Sequence[PathStepConfig], ending: Ending) -> J
     )
 
 
-def ending(user: NewUser, last: date, have: set[date]) -> Ending:
+def ending(user: NewUser, newest: date, have: set[date]) -> Ending:
     """Somebody has left only when all their days to come back are read and none holds a
     session."""
     if user.came_back:
         return Ending.CAME_BACK
     days = followed(user.first_day)
-    if days[-1] > last:
+    if days[-1] > newest:
         return Ending.NOT_YET
     return Ending.LEFT if have.issuperset(days) else Ending.UNKNOWN
 
@@ -458,7 +464,7 @@ def journeys(
     users: Sequence[NewUser],
     steps: Sequence[PathStepConfig],
     period: Period,
-    last: date,
+    newest: date,
     have: set[date],
     draw: random.Random,
 ) -> Journeys:
@@ -467,7 +473,7 @@ def journeys(
     picked = draw.sample(sorted(users, key=repr), min(JOURNEYS, len(users)))
     return Journeys(
         period,
-        tuple(journey(user, steps, ending(user, last, have)) for user in picked),
+        tuple(journey(user, steps, ending(user, newest, have)) for user in picked),
         len(users),
     )
 
@@ -507,12 +513,14 @@ def flow(
     today: date,
     since: date | None,
     draw: random.Random,
+    report: Period | None = None,
 ) -> NewUserFlow:
     """The charts, up to the newest day with a table that is not after the end of `week`,
     the days the report covers.
 
     The last steps are of new users whose `BACK_DAYS` days are over and all have a table,
-    and the journeys of those new in `week`.
+    and the journeys of those new in `week`, read on for `BACK_DAYS` days past it to see them
+    come back. Journeys of a single day are labelled with `report`, the whole period asked for.
     """
     until = week.end
     tables = read.days()
@@ -535,6 +543,9 @@ def flow(
 
     scan_from = max(tables[0], back(LAST_STEPS_FROM))
     next_day = last + timedelta(days=1)
+    returns_to = max(
+        day for day in tables if day <= week.end + timedelta(days=BACK_DAYS)
+    )
     body = query_body(
         export.project,
         export.dataset,
@@ -543,6 +554,7 @@ def flow(
         scan_from,
         last,
         through=next_day if next_day in have else last,
+        returns_to=returns_to,
     )
     users = new_users(read.rows(body))
 
@@ -575,8 +587,12 @@ def flow(
     start = max(week.start, scan_from)
     if start <= last:
         own = Period(start, last)
+        shown, unread = own, lacking(own)
+        if own.length == 1:
+            shown = report or week
+            unread = sum(day not in have or day > last for day in shown.days())
         examples = replace(
-            journeys(among(own), steps, own, last, have, draw), missing=lacking(own)
+            journeys(among(own), steps, shown, tables[-1], have, draw), missing=unread
         )
     return NewUserFlow(first, gone, tables[0], shows_from, journeys=examples)
 

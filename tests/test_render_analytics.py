@@ -611,7 +611,7 @@ class JourneysTest(unittest.TestCase):
             (Ending.LEFT, None): 'left">Left<',
             (Ending.CAME_BACK, 6): 'back">Came back day 6<',
             (Ending.CAME_BACK, 0): 'back">Came back the same day<',
-            (Ending.NOT_YET, None): 'open">Too early to tell<',
+            (Ending.NOT_YET, None): 'open">Not back yet<',
             (Ending.UNKNOWN, None): "open\">Can't tell, days are missing<",
         }
         for (ending, back_day), said in cases.items():

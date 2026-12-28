@@ -250,7 +250,7 @@
     {% elif journey.ending.name == "LEFT" %}
       <span class="chip end left">Left</span>
     {% elif journey.ending.name == "NOT_YET" %}
-      <span class="chip end open">Too early to tell</span>
+      <span class="chip end open">Not back yet</span>
     {% else %}
       <span class="chip end open">Can't tell, days are missing</span>
     {% endif %}
@@ -260,7 +260,7 @@
   <p class="muted">No new users in these days.</p>
   {% endfor %}
   {% if examples.journeys %}
-  <p class="footnote">Left: no new session in the {{ back_days }} days after the first one. Too early to tell: those days are not over.</p>
+  <p class="footnote">Left: no new session in the {{ back_days }} days after the first one. Not back yet: those days are not over.</p>
   {% endif %}
   {% endif %}
 </section>
