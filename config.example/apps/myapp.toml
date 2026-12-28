@@ -19,9 +19,69 @@ feedback_collection = "feedback"
 # The app's read only service account key.
 service_account_key = "config/apps/myapp-service-account.json"
 
-# Optional, the app's Google Analytics property ID. Without it the report has no Analytics section.
-analytics_property = "123456789"
+# Optional. Without this table the report has no Analytics section. Every chart below is optional
+# too: leave its table out and the chart is left out.
+[analytics]
+
+# The app's Google Analytics property ID.
+property = "123456789"
 
 # Optional, the day the first version with Analytics came out. For a while after it the report says
 # that new users include existing ones who updated.
-analytics_since = 2026-01-15
+since = 2026-01-15
+
+# A funnel over the last 4 weeks; repeat the table for more. Each step is an event or a screen.
+# from_new_users says the funnel starts from new users, so it gets the note about updated ones.
+[[analytics.funnels]]
+title = "First run"
+who = "new runners"
+question = "Where do new runners give up?"
+from_new_users = true
+steps = [
+    { label = "Installed", event = "first_open" },
+    { label = "Looked at the map", screen = "map" },
+    { label = "Finished a run", event = "run_finished" },
+]
+
+# The percent of active users who sent each event.
+[analytics.features]
+title = "What runners use"
+items = [
+    { label = "Finished a run", event = "run_finished" },
+    { label = "Shared a route", event = "route_shared" },
+]
+
+# Each label's share of the time on known screens; screens not named here count as Other.
+[analytics.screens]
+title = "Where the minutes go"
+items = [
+    { label = "Map", screens = ["map"] },
+    { label = "Plans", screens = ["plans", "plan_week"] },
+]
+
+# The percent of searches that found nothing. results_parameter is the search event's parameter
+# holding the result count, count_property a user property holding a number. Users whose number is
+# baseline form one line, those above it the other. Both names must be registered as custom
+# dimensions in Analytics.
+[analytics.searches]
+title = "Route searches with no route"
+question = "Is an area missing?"
+event = "route_search"
+results_parameter = "matches"
+count_property = "device_count"
+baseline = 1
+baseline_label = "Phone only"
+above_label = "With a watch"
+
+# How often an event was sent over the last 12 weeks, by one of its parameters and stacked by
+# another. split_values fixes the order and colour of the layers; other values count as Other.
+# labels renames parameter values, and values given the same label add up.
+[analytics.choices]
+title = "How they train"
+what = "runs saved"
+question = "Activities, split by ground"
+event = "run_saved"
+by = "activity"
+split = "ground"
+split_values = ["road", "trail"]
+labels = { road = "Road", trail = "Trail" }

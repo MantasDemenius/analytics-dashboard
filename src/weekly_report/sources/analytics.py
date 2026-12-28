@@ -1,4 +1,4 @@
-"""Google Analytics: users, time in the app and retention from the GA4 Data API.
+"""Google Analytics: users, retention, funnels and what people do, from the GA4 Data API.
 
 Days are in the property's own time zone. Retention is counted from one report of users by their
 first day and the day they were active, not from the API's cohort reports, whose counts for the
@@ -8,14 +8,37 @@ same people differ with the length of the cohort.
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import date, timedelta
+from functools import cache, partial
 from itertools import batched
 
 from googleapiclient.discovery import build
 
-from weekly_report.config import AppConfig
-from weekly_report.model import Analytics, Metric, Point, Retention, Unavailable
+from weekly_report.config import (
+    OTHER,
+    AnalyticsConfig,
+    AppConfig,
+    ChoicesConfig,
+    FeaturesConfig,
+    FunnelConfig,
+    ScreensConfig,
+    SearchesConfig,
+)
+from weekly_report.model import (
+    Analytics,
+    Choices,
+    Failure,
+    Funnel,
+    FunnelStep,
+    Metric,
+    Point,
+    Retention,
+    SearchMisses,
+    Share,
+    Shares,
+    Unavailable,
+)
 from weekly_report.periods import TREND_PERIODS, Coverage, Period
-from weekly_report.sources.shared import reached, service_account_credentials
+from weekly_report.sources.shared import attempt, reached, service_account_credentials
 
 SOURCE = "Google Analytics"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
@@ -26,28 +49,68 @@ RETENTION_WINDOW = 84
 NEXT_DAY_WINDOW = 28
 UPDATING_DAYS = 28
 EARLIEST = date(2015, 8, 14)
+FUNNEL_DAYS = 28
+CHOICE_DAYS = 84
+NOT_SET = ("(not set)", "")
+UNKNOWN = (*NOT_SET, "(other)")
 
 type RowReader = Callable[[dict], list[dict]]
 type FirstDays = dict[tuple[date, date], float]
 
 
-def report_body(
-    dimensions: Iterable[str], metrics: Iterable[str], ranges: dict[str, Period]
-) -> dict:
-    """One `runReport` body; `ranges` names each date range, four at most. The API refuses a day
-    before `EARLIEST`, when nothing was measured yet, so earlier days are moved up to it."""
+def date_range(period: Period) -> dict:
+    """The API refuses a day before `EARLIEST`, when nothing was measured yet, so earlier days
+    are moved up to it."""
     return {
+        "startDate": max(period.start, EARLIEST).isoformat(),
+        "endDate": max(period.end, EARLIEST).isoformat(),
+    }
+
+
+def report_body(
+    dimensions: Iterable[str],
+    metrics: Iterable[str],
+    ranges: dict[str, Period],
+    events: Iterable[str] = (),
+) -> dict:
+    """One `runReport` body; `ranges` names each date range, four at most. `events`, when
+    given, are the only events counted."""
+    body = {
         "dimensions": [{"name": name} for name in dimensions],
         "metrics": [{"name": name} for name in metrics],
         "dateRanges": [
-            {
-                "name": name,
-                "startDate": max(period.start, EARLIEST).isoformat(),
-                "endDate": max(period.end, EARLIEST).isoformat(),
-            }
-            for name, period in ranges.items()
+            {"name": name} | date_range(period) for name, period in ranges.items()
         ],
         "limit": str(ROW_LIMIT),
+    }
+    if names := list(events):
+        body["dimensionFilter"] = {
+            "filter": {"fieldName": "eventName", "inListFilter": {"values": names}}
+        }
+    return body
+
+
+def funnel_body(config: FunnelConfig, period: Period) -> dict:
+    """One `runFunnelReport` body, each step named by its label."""
+
+    def matches(step):
+        if step.event:
+            return {"funnelEventFilter": {"eventName": step.event}}
+        return {
+            "funnelFieldFilter": {
+                "fieldName": "unifiedScreenName",
+                "stringFilter": {"value": step.screen},
+            }
+        }
+
+    return {
+        "dateRanges": [date_range(period)],
+        "funnel": {
+            "steps": [
+                {"name": step.label, "filterExpression": matches(step)}
+                for step in config.steps
+            ]
+        },
     }
 
 
@@ -168,15 +231,236 @@ def still_updating(first: date, since: date | None) -> bool:
     return since is not None and first < since + timedelta(days=UPDATING_DAYS)
 
 
-def analytics(
-    read: RowReader, today: date, period: Period | None, since: date | None = None
-) -> Analytics | Unavailable:
-    """Users and retention for `period`, or for the week that just ended.
+def funnel(
+    config: FunnelConfig, rows: list[dict], days: Period, since: date | None
+) -> Funnel:
+    """A funnel over `days`. The API names a step's row "2. Label" and sends
+    none for a step nobody reached."""
+    reached_step = {}
+    for row in rows:
+        names, values = row_values(row)
+        reached_step[int(names[0].split(".")[0])] = values[0]
+    users = [reached_step.get(number, 0) for number in range(1, len(config.steps) + 1)]
+    steps = []
+    for index, (step, count) in enumerate(zip(config.steps, users, strict=True)):
+        last = index == len(users) - 1
+        lost = None
+        if not last:
+            lost = (count - users[index + 1]) / count * 100 if count else 0
+        steps.append(
+            FunnelStep(
+                step.label, count, count / users[0] * 100 if users[0] else 0, lost
+            )
+        )
+    return Funnel(
+        config.title,
+        config.who,
+        config.question,
+        tuple(steps),
+        days,
+        includes_updates=config.from_new_users and still_updating(days.start, since),
+    )
 
-    `since` is the day the app's first version with Analytics came out: everyone who had the
-    app already counts as new when they update to it. Days before it, or before the first
-    active day when it is not known, count as not measured.
+
+def last_days(end: date, days: int) -> Period:
+    return Period(end - timedelta(days=days - 1), end)
+
+
+def now_and_before(coverage: Coverage) -> dict[str, Period]:
+    days = coverage.covered.length
+    return {
+        "now": coverage.period.cut(days),
+        "before": coverage.period.previous().cut(days),
+    }
+
+
+def two_range_values(rows: list[dict]) -> dict[tuple[str, str], float]:
+    """A report's one dimension over `now_and_before`, as value by name and range."""
+    found = {}
+    for row in rows:
+        [name, range_name], [value] = row_values(row)
+        found[name, range_name] = value
+    return found
+
+
+def share(label: str, now: float, before: float | None) -> Share:
+    """`now` and `before` as fractions; the change is between the percents as they are shown."""
+    change = None if before is None else round(now * 100) - round(before * 100)
+    return Share(label, now * 100, change)
+
+
+def feature_shares(
+    config: FeaturesConfig, rows: list[dict], active: Metric, comparable: bool
+) -> Shares:
+    """Each event's users over the active users, the most used first."""
+    users = two_range_values(rows)
+
+    def of(event: str, range_name: str, whole: float) -> float:
+        return users.get((event, range_name), 0) / whole if whole else 0.0
+
+    items = [
+        share(
+            item.label,
+            of(item.event, "now", active.value),
+            of(item.event, "before", active.previous)
+            if comparable and active.previous
+            else None,
+        )
+        for item in config.items
+    ]
+    return Shares(
+        config.title, tuple(sorted(items, key=lambda item: item.percent, reverse=True))
+    )
+
+
+def screen_shares(config: ScreensConfig, rows: list[dict], comparable: bool) -> Shares:
+    """Each group's share of the time on known screens, the largest first and the screens not
+    in any group last, as Other. No items when no time on a known screen was measured."""
+    seconds = {
+        key: value
+        for key, value in two_range_values(rows).items()
+        if key[0] not in NOT_SET
+    }
+    grouped = {screen for item in config.items for screen in item.screens}
+
+    def total(range_name: str, wanted: Callable[[str], bool]) -> float:
+        return sum(
+            value
+            for (screen, found), value in seconds.items()
+            if found == range_name and wanted(screen)
+        )
+
+    now_total = total("now", bool)
+    before_total = total("before", bool)
+    if not now_total:
+        return Shares(config.title, ())
+
+    def of(label: str, wanted: Callable[[str], bool]) -> Share:
+        before = None
+        if comparable and before_total:
+            before = total("before", wanted) / before_total
+        return share(label, total("now", wanted) / now_total, before)
+
+    items = sorted(
+        (of(item.label, item.screens.__contains__) for item in config.items),
+        key=lambda item: item.percent,
+        reverse=True,
+    )
+
+    def ungrouped(screen: str) -> bool:
+        return screen not in grouped
+
+    if total("now", ungrouped) or total("before", ungrouped):
+        items.append(of(OTHER, ungrouped))
+    return Shares(config.title, tuple(items))
+
+
+def search_misses(
+    config: SearchesConfig,
+    rows: list[dict],
+    coverage: Coverage,
+    measured_from: date,
+) -> SearchMisses:
+    """From searches by day, result count and the user's count."""
+    days = coverage.covered.length
+    periods = [
+        period.cut(days)
+        for period in coverage.period.trailing(TREND_PERIODS)
+        if period.end >= measured_from
+    ]
+    searches: list[tuple[date, bool, bool, float]] = []
+    for row in rows:
+        [day, results, owned], [count] = row_values(row)
+        if results in UNKNOWN or not owned.isdigit() or int(owned) < config.baseline:
+            continue
+        searches.append(
+            (
+                date.fromisoformat(day),
+                int(owned) == config.baseline,
+                results == "0",
+                count,
+            )
+        )
+
+    def percent(period: Period, baseline: bool) -> float | None:
+        made = [
+            (missed, count)
+            for day, at_baseline, missed, count in searches
+            if at_baseline == baseline and period.start <= day <= period.end
+        ]
+        total = sum(count for _, count in made)
+        if not total:
+            return None
+        return sum(count for missed, count in made if missed) / total * 100
+
+    return SearchMisses(
+        config.title,
+        config.question,
+        tuple(period.start for period in periods),
+        tuple(
+            (label, tuple(percent(period, baseline) for period in periods))
+            for label, baseline in (
+                (config.baseline_label, True),
+                (config.above_label, False),
+            )
+        ),
+    )
+
+
+def choice_counts(config: ChoicesConfig, rows: list[dict], days: Period) -> Choices:
+    """Events per label of `by`, the most first, in one layer per label of `split_values`,
+    in their order, and one for the values it does not name. Values sharing a label add up."""
+
+    def label(value: str) -> str:
+        return config.labels.get(value, value)
+
+    layers = list(dict.fromkeys(label(value) for value in config.split_values))
+    counts: dict[tuple[str, str], float] = {}
+    for row in rows:
+        [category, split], [count] = row_values(row)
+        if category in UNKNOWN or split in UNKNOWN:
+            continue
+        layer = label(split) if split in config.split_values else OTHER
+        key = label(category), layer
+        counts[key] = counts.get(key, 0) + count
+    totals: dict[str, float] = {}
+    for (category, _), count in counts.items():
+        totals[category] = totals.get(category, 0) + count
+    categories = sorted(totals, key=lambda category: (-totals[category], category))
+    if OTHER not in layers and any(layer == OTHER for _, layer in counts):
+        layers.append(OTHER)
+    return Choices(
+        config.title,
+        config.what,
+        config.question,
+        tuple(categories),
+        tuple(
+            (layer, tuple(counts.get((category, layer), 0) for category in categories))
+            for layer in layers
+        ),
+        days,
+    )
+
+
+def chart[T](title: str, build: Callable[[], T]) -> T | Failure:
+    return attempt(f"{SOURCE}, {title}", build)
+
+
+def analytics(
+    read: RowReader,
+    today: date,
+    period: Period | None,
+    config: AnalyticsConfig,
+    read_funnel: RowReader | None = None,
+) -> Analytics | Unavailable:
+    """Users, retention and `config`'s charts for `period`, or for the week that just ended.
+
+    `config.since` is the day the app's first version with Analytics came out: everyone who had
+    the app already counts as new when they update to it. Days before it, or before the first
+    active day when it is not known, count as not measured. `read_funnel` runs a funnel report
+    and is needed only for an app with funnels.
     """
+    since = config.since
     coverage = reached(SOURCE, period, today - timedelta(days=1))
     if isinstance(coverage, Unavailable):
         return coverage
@@ -212,6 +496,64 @@ def analytics(
     active, seconds = period_totals(
         read, ("activeUsers", "userEngagementDuration"), coverage
     )
+    comparable = coverage.period.previous().start >= measured_from
+
+    funnel_days = last_days(covered.end, FUNNEL_DAYS)
+    choice_days = last_days(covered.end, CHOICE_DAYS)
+
+    def build_funnel(each: FunnelConfig) -> Funnel:
+        rows = read_funnel(funnel_body(each, funnel_days))
+        return funnel(each, rows, funnel_days, since)
+
+    def build_features(wanted: FeaturesConfig) -> Shares:
+        body = report_body(
+            ["eventName"],
+            ["activeUsers"],
+            now_and_before(coverage),
+            [item.event for item in wanted.items],
+        )
+        return feature_shares(wanted, read(body), active, comparable)
+
+    def build_screens(wanted: ScreensConfig) -> Shares:
+        body = report_body(
+            ["unifiedScreenName"],
+            ["userEngagementDuration"],
+            now_and_before(coverage),
+        )
+        return screen_shares(wanted, read(body), comparable)
+
+    def build_searches(wanted: SearchesConfig) -> SearchMisses:
+        body = report_body(
+            [
+                "date",
+                f"customEvent:{wanted.results_parameter}",
+                f"customUser:{wanted.count_property}",
+            ],
+            ["eventCount"],
+            {"days": Period(first, covered.end)},
+            [wanted.event],
+        )
+        return search_misses(wanted, read(body), coverage, measured_from)
+
+    def build_choices(wanted: ChoicesConfig) -> Choices:
+        body = report_body(
+            [f"customEvent:{wanted.by}", f"customEvent:{wanted.split}"],
+            ["eventCount"],
+            {"days": choice_days},
+            [wanted.event],
+        )
+        return choice_counts(wanted, read(body), choice_days)
+
+    def optional(wanted, build):
+        return wanted and chart(wanted.title, partial(build, wanted))
+
+    funnels = tuple(
+        chart(each.title, partial(build_funnel, each)) for each in config.funnels
+    )
+    features = optional(config.features, build_features)
+    screens = optional(config.screens, build_screens)
+    searches = optional(config.searches, build_searches)
+    choices = optional(config.choices, build_choices)
     return Analytics(
         coverage,
         active=since_measured(active, coverage, measured_from),
@@ -233,17 +575,46 @@ def analytics(
             covered.end - timedelta(days=NEXT_DAY_WINDOW), since
         ),
         retention_includes_updates=still_updating(retention_from, since),
+        funnels=funnels,
+        features=features,
+        screens=screens,
+        searches=searches,
+        choices=choices,
     )
+
+
+def funnel_rows(response: dict) -> list[dict]:
+    return response.get("funnelTable", {}).get("rows", [])
 
 
 def reader(app: AppConfig) -> RowReader:
     properties = build(
-        "analyticsdata", "v1beta", credentials=service_account_credentials(app, SCOPE)
+        "analyticsdata",
+        "v1beta",
+        credentials=service_account_credentials(app, SCOPE),
     ).properties()
+    name = f"properties/{app.analytics.property}"
 
     def read(body: dict) -> list[dict]:
-        name = f"properties/{app.analytics_property}"
         return properties.runReport(property=name, body=body).execute().get("rows", [])
+
+    return read
+
+
+def funnel_reader(app: AppConfig) -> RowReader:
+    """Funnel reports exist only in `v1alpha`, which the bundled API descriptions lack."""
+    properties = build(
+        "analyticsdata",
+        "v1alpha",
+        credentials=service_account_credentials(app, SCOPE),
+        static_discovery=False,
+    ).properties()
+    name = f"properties/{app.analytics.property}"
+
+    def read(body: dict) -> list[dict]:
+        return funnel_rows(
+            properties.runFunnelReport(property=name, body=body).execute()
+        )
 
     return read
 
@@ -252,6 +623,9 @@ def section(
     app: AppConfig, today: date, period: Period | None
 ) -> Analytics | Unavailable | None:
     """None for an app whose config names no Analytics property."""
-    if app.analytics_property is None:
+    if app.analytics is None:
         return None
-    return analytics(reader(app), today, period, app.analytics_since)
+    funnels = cache(partial(funnel_reader, app))
+    return analytics(
+        reader(app), today, period, app.analytics, lambda body: funnels()(body)
+    )

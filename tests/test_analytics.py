@@ -2,7 +2,7 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
-from weekly_report.config import AppConfig
+from weekly_report.config import AnalyticsConfig, AppConfig
 from weekly_report.model import Analytics, Point, Retention, Unavailable
 from weekly_report.periods import Period
 from weekly_report.sources import analytics
@@ -23,10 +23,21 @@ def row(dimensions: list[str], *metrics: float) -> dict:
     }
 
 
+def asked(body: dict) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """A report's dimensions, metrics and the events it keeps, which together pick an answer."""
+    kept = body.get("dimensionFilter")
+    return (
+        tuple(each["name"] for each in body["dimensions"]),
+        tuple(each["name"] for each in body["metrics"]),
+        tuple(kept["filter"]["inListFilter"]["values"]) if kept else (),
+    )
+
+
 class FakeProperty:
     """Answers `runReport` bodies the way the API does, from per day and per first day counts."""
 
-    def __init__(self, daily=None, first_days=None, totals=None):
+    def __init__(self, daily=None, first_days=None, totals=None, events=None):
+        self.events = events or {}
         self.daily = daily or {}
         self.first_days = first_days or {}
         self.totals = totals or {}
@@ -42,6 +53,8 @@ class FakeProperty:
             )
             for each in body["dateRanges"]
         }
+        if asked(body) in self.events:
+            return self.events[asked(body)]
         if names == ["date"]:
             days = ranges["days"].days()
             return [
@@ -64,7 +77,7 @@ class FakeProperty:
 
 
 def build(read, period=None, today=TODAY, since=None):
-    return analytics.analytics(read, today, period, since)
+    return analytics.analytics(read, today, period, AnalyticsConfig("1", since))
 
 
 class ReportBodyTest(unittest.TestCase):

@@ -1,4 +1,13 @@
 {% import "macros.html.j2" as m with context %}
+{% macro updating() %}
+<p class="caution">Existing users count as new when they update to the first version with Analytics, so these are not only new people yet.</p>
+{% endmacro %}
+{% macro failed(chart) %}
+<section class="card">
+  <header><h3>{{ chart.source }}</h3></header>
+  <p class="error">{{ chart.error }}</p>
+</section>
+{% endmacro %}
 <section class="card">
   <header><h3>People using the app<span class="sub">per day</span></h3><span class="sub">{{ section.coverage.label() }}</span></header>
   {{ m.chart(stacked_days(Series("Returning", section.returning), Series("New", section.new.series, ORANGE)), "Active users per day, returning and new", 1.9) }}
@@ -6,7 +15,84 @@
 <section class="card">
   <header><h3>Do new users come back?<span class="sub">last 12 weeks of new users</span></h3></header>
   {% if section.retention_includes_updates %}
-  <p class="caution">Existing users count as new when they update to the first version with Analytics, so these are not only new people yet.</p>
+  {{- updating() }}
   {% endif %}
   {{ m.chart(retention_bars(section.retention), "Share of new users who came back, by days since their first", 1.9) }}
 </section>
+{% macro shares(chart, what, judged, widest, footnote="") %}
+<section class="card">
+  <header><h3>{{ chart.title }}<span class="sub">{{ what }}</span></h3><span class="sub">{{ section.coverage.label() }}</span></header>
+  {% if chart.items %}
+  <div class="hbars">
+  {% for item in chart.items %}
+    <div class="hb share"><span class="hl">{{ item.label }}</span><span class="ht"><span class="hf{{ " none" if not item.percent }}" style="width:{{ (item.percent / widest * 100) | round(1) }}%"></span></span><b class="hv">{{ item.percent | whole_percent }}</b>
+    {%- if item.change is none %}<span></span>
+    {%- else %}<span class="d {{ "neutral" if not judged or item.change == 0 else "better" if item.change > 0 else "worse" }}"><span class="arr">{{ "▲" if item.change > 0 else "▼" if item.change < 0 else "■" }}</span>{{ item.change | abs }} pts</span>
+    {%- endif %}</div>
+  {% endfor %}
+  </div>
+  {% if footnote %}<p class="footnote">{{ footnote }}</p>{% endif %}
+  {% else %}
+  <p class="muted">No time on a known screen in these days.</p>
+  {% endif %}
+</section>
+{% endmacro %}
+{% for funnel in section.funnels %}
+{% if funnel is failure %}
+{{ failed(funnel) }}
+{%- else %}
+<section class="card">
+  <header><h3>{{ funnel.title }}<span class="sub">{{ funnel.who }}</span></h3><span class="sub">{{ funnel.period.length // 7 }} weeks, {{ funnel.period.label() }}</span></header>
+  <p class="ask">{{ funnel.question }}</p>
+  {% if funnel.includes_updates %}
+  {{- updating() }}
+  {% endif %}
+  {% if funnel.empty %}
+  <p class="muted">Nobody took the first step in these days.</p>
+  {% else %}
+  <div class="hbars">
+  {% for step in funnel.steps %}
+    <div class="hb"><span class="hl">{{ step.label }}</span><span class="ht"><span class="hf{{ " none" if not step.users }}" style="width:{{ step.percent }}%"></span></span><span class="hv"><b>{{ step.percent | whole_percent }}</b> <span class="sub">{{ step.users | count }}</span></span></div>
+    {% if step.lost is not none %}<div class="lost">{{ step.lost | whole_percent }} stop here</div>{% endif %}
+  {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endif %}
+{% endfor %}
+{% if section.features is failure %}
+{{ failed(section.features) }}
+{%- elif section.features %}
+{{ shares(section.features, "% of active users", true, 100) }}
+{%- endif %}
+{% if section.screens is failure %}
+{{ failed(section.screens) }}
+{%- elif section.screens %}
+{{ shares(section.screens, "% of time in the app", false, section.screens.items | map(attribute="percent") | max | default(100, true), "Shares are of time on known screens.") }}
+{%- endif %}
+{% if section.searches is failure %}
+{{ failed(section.searches) }}
+{%- elif section.searches %}
+<section class="card">
+  <header><h3>{{ section.searches.title }}<span class="sub">% of searches, per {{ section.coverage.period.length | period_of }}</span></h3><span class="sub">last {{ trend_periods }} {{ section.coverage.period.length | periods_of }}</span></header>
+  <p class="ask">{{ section.searches.question }}</p>
+  {% if section.searches.empty %}
+  <p class="muted">Nobody searched in these {{ section.coverage.period.length | periods_of }}.</p>
+  {% else %}
+  {{ m.chart(miss_lines(section.searches), "Share of searches with no result, per kind of user", 1.9) }}
+  {% endif %}
+</section>
+{% endif %}
+{% if section.choices is failure %}
+{{ failed(section.choices) }}
+{%- elif section.choices %}
+<section class="card">
+  <header><h3>{{ section.choices.title }}<span class="sub">{{ section.choices.what }}</span></h3><span class="sub">{{ section.choices.period.length // 7 }} weeks, {{ section.choices.period.label() }}</span></header>
+  <p class="ask">{{ section.choices.question }}</p>
+  {% if section.choices.categories %}
+  {{ m.chart(choice_bars(section.choices), "Counts per category, stacked", 1.9) }}
+  {% else %}
+  <p class="muted">None in {{ section.choices.period.length // 7 }} weeks, {{ section.choices.period.label() }}.</p>
+  {% endif %}
+</section>
+{% endif %}

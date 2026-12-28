@@ -4,14 +4,85 @@ from datetime import date
 from pathlib import Path
 
 from weekly_report.config import (
+    AnalyticsConfig,
     AppConfig,
+    ChoicesConfig,
     ConfigError,
+    FeatureConfig,
+    FeaturesConfig,
+    FunnelConfig,
     ReportConfig,
+    ScreenGroupConfig,
+    ScreensConfig,
+    SearchesConfig,
+    StepConfig,
     load_apps,
     load_report,
 )
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example"
+EXAMPLE_ANALYTICS = AnalyticsConfig(
+    property="123456789",
+    since=date(2026, 1, 15),
+    funnels=(
+        FunnelConfig(
+            "First run",
+            "new runners",
+            "Where do new runners give up?",
+            (
+                StepConfig("Installed", event="first_open"),
+                StepConfig("Looked at the map", screen="map"),
+                StepConfig("Finished a run", event="run_finished"),
+            ),
+            from_new_users=True,
+        ),
+    ),
+    features=FeaturesConfig(
+        "What runners use",
+        (
+            FeatureConfig("Finished a run", "run_finished"),
+            FeatureConfig("Shared a route", "route_shared"),
+        ),
+    ),
+    screens=ScreensConfig(
+        "Where the minutes go",
+        (
+            ScreenGroupConfig("Map", ("map",)),
+            ScreenGroupConfig("Plans", ("plans", "plan_week")),
+        ),
+    ),
+    searches=SearchesConfig(
+        "Route searches with no route",
+        "Is an area missing?",
+        event="route_search",
+        results_parameter="matches",
+        count_property="device_count",
+        baseline=1,
+        baseline_label="Phone only",
+        above_label="With a watch",
+    ),
+    choices=ChoicesConfig(
+        "How they train",
+        "runs saved",
+        "Activities, split by ground",
+        event="run_saved",
+        by="activity",
+        split="ground",
+        split_values=("road", "trail"),
+        labels={"road": "Road", "trail": "Trail"},
+    ),
+)
+
+
+SEARCHES = (
+    '[analytics.searches]\ntitle = "t"\nquestion = "q"\nevent = "e"\n'
+    'results_parameter = "r"\ncount_property = "c"\n'
+    'baseline_label = "Base"\nabove_label = "Above"\n'
+)
+CHOICE = (
+    '[analytics.choices]\ntitle = "t"\nwhat = "w"\nquestion = "q"\n'
+    'event = "e"\nby = "b"\nsplit = "s"\n'
+)
 
 
 class ExampleConfigTest(unittest.TestCase):
@@ -27,8 +98,7 @@ class ExampleConfigTest(unittest.TestCase):
                     play_bucket="pubsite_prod_rev_01234567890123456789",
                     feedback_collection="feedback",
                     service_account_key=Path("config/apps/myapp-service-account.json"),
-                    analytics_property="123456789",
-                    analytics_since=date(2026, 1, 15),
+                    analytics=EXAMPLE_ANALYTICS,
                 )
             ],
         )
@@ -76,11 +146,120 @@ class LoadAppsTest(unittest.TestCase):
         self.assertIn("first.toml", str(raised.exception))
 
     def test_analytics_is_optional(self):
-        text = self.example_text().replace("analytics_", "# analytics_")
-        self.write_app("first", text)
+        self.write_app("first", self.without_analytics())
         [app] = load_apps(self.apps)
-        self.assertIsNone(app.analytics_property)
-        self.assertIsNone(app.analytics_since)
+        self.assertIsNone(app.analytics)
+
+    def without_analytics(self) -> str:
+        return self.example_text().split("[analytics]")[0]
+
+    def load_analytics(self, text: str) -> AnalyticsConfig:
+        self.write_app("first", self.without_analytics() + text)
+        [app] = load_apps(self.apps)
+        return app.analytics
+
+    def test_every_chart_is_optional(self):
+        self.assertEqual(
+            self.load_analytics('[analytics]\nproperty = "1"\n'),
+            AnalyticsConfig("1"),
+        )
+
+    def refused(self, text: str) -> str:
+        with self.assertRaises(ConfigError) as raised:
+            self.load_analytics('[analytics]\nproperty = "1"\n' + text)
+        return str(raised.exception)
+
+    def test_a_screen_in_two_places_is_refused_by_name(self):
+        screens = '[analytics.screens]\ntitle = "t"\nitems = ['
+        for items in (
+            '{label = "a", screens = ["map"]}, {label = "b", screens = ["map"]}]\n',
+            '{label = "a", screens = ["map", "map"]}]\n',
+        ):
+            self.assertIn("map twice", self.refused(screens + items))
+
+    def test_a_feature_event_named_twice_is_refused(self):
+        text = (
+            '[analytics.features]\ntitle = "t"\n'
+            'items = [{label = "a", event = "e"}, {label = "b", event = "e"}]\n'
+        )
+        self.assertIn("e twice", self.refused(text))
+
+    def test_a_label_used_twice_in_one_chart_is_refused(self):
+        cases = (
+            (
+                '[analytics.features]\ntitle = "t"\n'
+                'items = [{label = "Same", event = "a"}, {label = "Same", event = "b"}]\n'
+            ),
+            (
+                '[analytics.screens]\ntitle = "t"\n'
+                'items = [{label = "Same", screens = ["a"]},'
+                ' {label = "Same", screens = ["b"]}]\n'
+            ),
+            (
+                '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'
+                'steps = [{label = "Same", event = "a"}, {label = "Same", event = "b"}]\n'
+            ),
+            SEARCHES.replace("Above", "Same").replace("Base", "Same")
+            + "baseline = 1\n",
+            (
+                '[analytics.screens]\ntitle = "t"\n'
+                'items = [{label = "Other", screens = ["a"]}]\n'
+            ),
+        )
+        for text in cases:
+            with self.subTest(text):
+                self.assertIn("twice", self.refused(text))
+
+    def test_an_unknown_top_level_key_is_refused_by_name(self):
+        self.write_app("first", 'analytics_property = "1"\n' + self.example_text())
+        with self.assertRaises(ConfigError) as raised:
+            load_apps(self.apps)
+        self.assertIn("analytics_property", str(raised.exception))
+        self.assertIn("first.toml", str(raised.exception))
+
+    def test_a_bad_chart_entry_names_the_file_and_the_key(self):
+        funnel = '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'
+        cases = {
+            "": "property",
+            "property = 1\n": "analytics.property",
+            'property = "1"\nsince = "2026-01-15"\n': "analytics.since",
+            'property = "1"\nfunel = 1\n': "funel",
+            'property = "1"\nfunnels = 1\n': "analytics.funnels",
+            'property = "1"\n' + funnel: "steps",
+            'property = "1"\n' + funnel + "steps = []\n": "analytics.funnels[0].steps",
+            'property = "1"\n' + funnel + 'steps = [{label = "a"}]\n': (
+                "analytics.funnels[0].steps[0]"
+            ),
+            'property = "1"\n'
+            + funnel
+            + 'steps = [{label = "a", event = "e", screen = "s"}]\n': "screen",
+            'property = "1"\n'
+            + funnel
+            + 'from_new_users = "yes"\nsteps = [{label = "a", event = "e"}]\n': (
+                "from_new_users"
+            ),
+            'property = "1"\n[analytics.features]\ntitle = "t"\n': "items",
+            'property = "1"\n[analytics.features]\ntitle = "t"\n'
+            'items = [{label = "a"}]\n': "analytics.features.items[0] is missing event",
+            'property = "1"\n[analytics.screens]\ntitle = "t"\n'
+            'items = [{label = "a", screens = "x"}]\n': "screens",
+            'property = "1"\n[analytics.searches]\ntitle = "t"\n': "question",
+            'property = "1"\n' + SEARCHES + 'baseline = "1"\n': (
+                "analytics.searches.baseline"
+            ),
+            'property = "1"\n[analytics.choices]\ntitle = "t"\n': "analytics.choices",
+            'property = "1"\n' + CHOICE + 'split_values = "a"\n': "split_values",
+            'property = "1"\n' + CHOICE + 'split_values = ["a", "a"]\n': "a twice",
+            'property = "1"\n' + CHOICE + 'split_values = ["a"]\nlabels = {a = 1}\n': (
+                "analytics.choices.labels"
+            ),
+        }
+        for text, named in cases.items():
+            with self.subTest(named):
+                with self.assertRaises(ConfigError) as raised:
+                    self.load_analytics("[analytics]\n" + text)
+                self.assertIn("first.toml", str(raised.exception))
+                self.assertIn(named, str(raised.exception))
 
     def test_no_app_files_is_an_error(self):
         with self.assertRaises(ConfigError) as raised:

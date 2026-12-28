@@ -1,18 +1,31 @@
 """What the sources have in common: their error, how far they reach, and how they sign in."""
 
+import logging
+from collections.abc import Callable
 from datetime import date
 
 from google.oauth2 import service_account
 
 from weekly_report.config import AppConfig
-from weekly_report.model import Unavailable
+from weekly_report.model import Failure, Unavailable
 from weekly_report.periods import Coverage, Period, week_ending_by
 
 CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 
+log = logging.getLogger("weekly_report")
+
 
 class SourceError(Exception):
     pass
+
+
+def attempt[T](source: str, build: Callable[[], T]) -> T | Failure:
+    """Runs one source or chart; a failure takes its place instead of stopping the report."""
+    try:
+        return build()
+    except Exception as error:
+        log.exception("%s failed", source)
+        return Failure(source, str(error) or type(error).__name__)
 
 
 def reached(

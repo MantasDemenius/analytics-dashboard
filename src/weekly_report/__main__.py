@@ -28,6 +28,7 @@ from weekly_report.sources import (
     play_reviews,
     play_vitals,
 )
+from weekly_report.sources.shared import attempt
 
 OUT_DIR = Path("out")
 PDF_PATH = OUT_DIR / "report.pdf"
@@ -77,15 +78,6 @@ def requested_range(args: argparse.Namespace) -> Period | None:
     if args.from_date is None:
         return None
     return Period(args.from_date, args.to_date)
-
-
-def attempt[T](source: str, build: Callable[[], T]) -> T | Failure:
-    """Runs one source; a failure replaces its section instead of stopping the report."""
-    try:
-        return build()
-    except Exception as error:
-        log.exception("%s failed", source)
-        return Failure(source, str(error) or type(error).__name__)
 
 
 type SectionBuilder = Callable[[AppConfig, date, Period | None], Any]

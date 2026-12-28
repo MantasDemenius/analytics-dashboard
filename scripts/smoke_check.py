@@ -110,7 +110,7 @@ def app_checks(config: dict) -> dict[str, Callable[[], str]]:
             "dateRanges": [{"startDate": "7daysAgo", "endDate": "yesterday"}],
             "metrics": [{"name": "activeUsers"}],
         }
-        name = f"properties/{config['analytics_property']}"
+        name = f"properties/{config['analytics']['property']}"
         report = client.properties().runReport(property=name, body=body).execute()
         users = [row["metricValues"][0]["value"] for row in report.get("rows", [])]
         return f"{users[0] if users else 0} active users in the last 7 days"
@@ -122,7 +122,7 @@ def app_checks(config: dict) -> dict[str, Callable[[], str]]:
         "Play reviews": play_reviews,
         "Play report bucket": play_bucket,
     }
-    if "analytics_property" in config:
+    if "analytics" in config:
         checks["Google Analytics"] = google_analytics
     return checks
 
