@@ -453,13 +453,24 @@ class FirstSession:
 
 
 @dataclass(frozen=True)
+class Compared:
+    """How many of those who came back and of those who did not took one step."""
+
+    label: str
+    back: int
+    gone: int
+
+
+@dataclass(frozen=True)
 class LastSteps:
     """Of `new_users` first seen in `period`, the `never_back` who did not return, counted in
     `bars` by the last thing they did.
 
     `days` of the period have a table. `missing` days have none, from its start to the last day
     read, and `left_out` new users are not counted because one of those is among their days to
-    come back."""
+    come back.
+
+    `compared` counts the steps of all `new_users`, `unshown` naming those left out of it."""
 
     period: Period
     new_users: int
@@ -468,6 +479,48 @@ class LastSteps:
     days: int = 0
     missing: int = 0
     left_out: int = 0
+    compared: tuple[Compared, ...] = ()
+    unshown: tuple[str, ...] = ()
+
+
+class Ending(Enum):
+    CAME_BACK = "came back"
+    LEFT = "left"
+    NOT_YET = "not yet"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class Chip:
+    label: str
+    trouble: bool = False
+
+
+@dataclass(frozen=True)
+class Journey:
+    """One new user's first session as the page shows it, with nothing that says who or when.
+
+    `minutes` is 0 for under one minute, and `chips` holds the first of the `steps` taken."""
+
+    minutes: int
+    steps: int
+    chips: tuple[Chip, ...]
+    ending: Ending
+    back_day: int | None = None
+
+    @property
+    def more(self) -> int:
+        return max(self.steps - len(self.chips), 0)
+
+
+@dataclass(frozen=True)
+class Journeys:
+    """Some of the `new_users` of `period`, `missing` of whose days have no table."""
+
+    period: Period
+    journeys: tuple[Journey, ...]
+    new_users: int
+    missing: int = 0
 
 
 @dataclass(frozen=True)
@@ -477,7 +530,8 @@ class NewUserFlow:
 
     `data_from` is the oldest day with a table, `shows_from` the day the export has to reach for
     `last_steps` to show, when one can be told. `missing_dataset` names a dataset that is not
-    there, and `not_held_until` the end of a report range older than every table."""
+    there, and `not_held_until` the end of a report range older than every table. `journeys` is
+    None when no table falls in the report's range."""
 
     first_session: FirstSession | None = None
     last_steps: LastSteps | None = None
@@ -485,6 +539,7 @@ class NewUserFlow:
     shows_from: date | None = None
     missing_dataset: str | None = None
     not_held_until: date | None = None
+    journeys: Journeys | None = None
 
 
 @dataclass(frozen=True)

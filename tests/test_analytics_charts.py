@@ -504,7 +504,9 @@ class ExportTest(unittest.TestCase):
 
     def test_the_flow_ends_with_the_covered_days(self):
         read = ExportReader(lambda: [day(30), day(2), TODAY], lambda body: [])
-        flow = analytics.with_export(self.found(), self.config, lambda: read, TODAY)
+        flow = analytics.with_export(
+            self.found(), self.config, lambda: read, TODAY, "myapp"
+        )
         self.assertEqual(flow.new_user_flow.first_session.period.end, day(2))
 
     def test_a_refused_export_costs_only_its_own_charts(self):
@@ -514,7 +516,7 @@ class ExportTest(unittest.TestCase):
         before = self.found()
         with self.assertLogs("weekly_report"):
             after = analytics.with_export(
-                before, self.config, lambda: ExportReader(refused, None), TODAY
+                before, self.config, lambda: ExportReader(refused, None), TODAY, "first"
             )
         self.assertIsInstance(after.new_user_flow, Failure)
         self.assertEqual(replace(after, new_user_flow=None), before)
@@ -522,7 +524,8 @@ class ExportTest(unittest.TestCase):
     def test_an_app_without_an_export_is_not_asked(self):
         before = self.found()
         self.assertIs(
-            analytics.with_export(before, AnalyticsConfig("1"), None, TODAY), before
+            analytics.with_export(before, AnalyticsConfig("1"), None, TODAY, "myapp"),
+            before,
         )
 
 

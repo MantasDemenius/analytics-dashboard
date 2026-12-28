@@ -24,11 +24,16 @@ from weekly_report.headlines import (
     NEXT_DAY_USERS,
 )
 from weekly_report.model import (
+    Chip,
     Choices,
+    Compared,
+    Ending,
     Failure,
     FirstSession,
     Funnel,
     FunnelStep,
+    Journey,
+    Journeys,
     LastSteps,
     Link,
     Metric,
@@ -365,20 +370,20 @@ class NewUserFlowTest(unittest.TestCase):
 
     def test_an_export_with_no_data_is_said_in_both_cards_and_is_no_problem(self):
         section = analytics(new_user_flow=NewUserFlow())
-        self.assertEqual(flow_of(NewUserFlow()).count("The export has no data yet."), 2)
+        self.assertEqual(flow_of(NewUserFlow()).count("The export has no data yet."), 4)
         self.assertEqual(report(app("first", analytics_section=section)).problems, [])
 
     def test_a_missing_dataset_is_named(self):
         found = flow_of(NewUserFlow(missing_dataset="myapp-12345.analytics_1"))
         self.assertEqual(
-            found.count("There is no export dataset myapp-12345.analytics_1 yet."), 2
+            found.count("There is no export dataset myapp-12345.analytics_1 yet."), 4
         )
 
     def test_days_the_export_does_not_hold_are_not_called_no_data_yet(self):
         found = flow_of(NewUserFlow(data_from=START, not_held_until=MONTH.end))
         said = f"The export does not hold the days up to {long_day(MONTH.end)}."
-        self.assertEqual(found.count(said), 2)
-        self.assertEqual(found.count("There is data from 1 Mar 2027."), 2)
+        self.assertEqual(found.count(said), 4)
+        self.assertEqual(found.count("There is data from 1 Mar 2027."), 4)
         self.assertNotIn("no data yet", found)
 
     def test_a_partly_covered_window_says_which_days_and_when_bars_show(self):
@@ -411,6 +416,7 @@ class NewUserFlowTest(unittest.TestCase):
         )
         self.assertIn("4 days have no data, so this covers 33 of 35 days", found)
         self.assertIn("5 new users are left out", found)
+        self.assertEqual(found.count("covers 33 of 35 days"), 2)
 
     def test_a_partly_covered_second_window_says_how_many_of_35_days(self):
         period = Period(START, date(2027, 3, 3))
@@ -477,6 +483,175 @@ class NewUserFlowTest(unittest.TestCase):
         found = flow_of(None)
         self.assertNotIn("first session", found)
         self.assertNotIn("The last thing they did", found)
+        self.assertNotIn("Stayed or left", found)
+        self.assertNotIn("Example journeys", found)
+
+
+def stayed_of(back: int, gone: int, rows=(), unshown=(), **kwargs) -> str:
+    gone_bars = (("Saved a run", gone),) if gone else ()
+    steps = LastSteps(
+        OLDER,
+        back + gone,
+        gone,
+        gone_bars,
+        days=35,
+        compared=tuple(Compared(*row) for row in rows),
+        unshown=unshown,
+        **kwargs,
+    )
+    found = flow_of(NewUserFlow(FirstSession(MONTH, 0, ()), steps, START))
+    return part(found, "Stayed or left", "</section>")
+
+
+class StayedTest(unittest.TestCase):
+    def test_shows_both_shares_per_step_with_the_group_sizes(self):
+        found = stayed_of(20, 40, (("<Saved> a run", 15, 10),))
+        self.assertIn("Came back within 14 days, 20 users", found)
+        self.assertIn("Never came back, 40 users", found)
+        self.assertIn("&lt;Saved&gt; a run", found)
+        self.assertRegex(found, r'class="hf" style="width:75\.0%"')
+        self.assertRegex(found, r'class="hf gone" style="width:25\.0%"')
+        self.assertIn(">75%<", found)
+        self.assertIn(">25%<", found)
+        self.assertIn("not what causes it", found)
+        self.assertNotIn("only a few people", found)
+
+    def test_some_never_reads_as_none_and_none_of_a_group_reads_as_zero(self):
+        found = stayed_of(300, 300, (("Saved a run", 1, 0),))
+        self.assertIn("&lt;1%", found)
+        self.assertIn(">0%<", found)
+
+    def test_a_small_group_says_these_are_only_a_few_people(self):
+        for back, gone in ((9, 40), (40, 9)):
+            with self.subTest((back, gone)):
+                self.assertIn("only a few people", stayed_of(back, gone))
+        self.assertNotIn("only a few people", stayed_of(10, 10))
+
+    def test_an_empty_group_has_no_bars_and_no_zero(self):
+        nobody_back = stayed_of(0, 40, (("Saved a run", 0, 10),))
+        self.assertNotIn('class="hf"', nobody_back)
+        self.assertIn('class="hf gone"', nobody_back)
+        self.assertNotIn(">0%<", nobody_back)
+        self.assertIn("Nobody came back", nobody_back)
+        all_back = stayed_of(12, 0, (("Saved a run", 6, 0),))
+        self.assertNotIn('class="hf gone"', all_back)
+        self.assertNotIn(">0%<", all_back)
+        self.assertIn("Everybody came back", all_back)
+        self.assertIn("1 user", stayed_of(1, 40))
+
+    def test_no_new_users_is_said_instead_of_bars(self):
+        found = stayed_of(0, 0)
+        self.assertIn("No new users in these days.", found)
+        self.assertNotIn("Never came back", found)
+
+    def test_nobody_with_any_step_is_said(self):
+        self.assertIn("took no step", stayed_of(12, 12))
+
+    def test_what_is_left_out_is_named(self):
+        found = stayed_of(
+            12, 12, (("Saved a run", 6, 2),), ("Planned a week", "Set up gear")
+        )
+        self.assertIn("Not shown: Planned a week, Set up gear.", found)
+
+    def test_before_14_days_are_over_it_says_when_it_shows(self):
+        found = flow_of(
+            NewUserFlow(
+                FirstSession(MONTH, 0, ()),
+                data_from=START,
+                shows_from=date(2027, 3, 16),
+            )
+        )
+        found = part(found, "Stayed or left", "</section>")
+        self.assertIn("14 full days of data", found)
+        self.assertIn("once the export reaches 16 Mar 2027.", found)
+
+
+def journeys_of(*journeys: Journey, new_users: int | None = None, **kwargs) -> str:
+    number = len(journeys) if new_users is None else new_users
+    flow = NewUserFlow(
+        FirstSession(MONTH, 0, ()),
+        journeys=Journeys(MONTH, journeys, number, **kwargs),
+    )
+    return part(flow_of(flow), "Example journeys", "</section>")
+
+
+def journey(*chips: str, ending=Ending.LEFT, minutes=4, steps=None, back_day=None):
+    number = len(chips) if steps is None else steps
+    return Journey(
+        minutes, number, tuple(Chip(each) for each in chips), ending, back_day
+    )
+
+
+def text(html: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+
+class JourneysTest(unittest.TestCase):
+    def test_a_row_has_its_size_its_chips_and_its_end(self):
+        found = journeys_of(journey("<Map>", "Save 3 km", steps=6))
+        self.assertIn("4 min, 6 steps", found)
+        self.assertIn("&lt;Map&gt;", found)
+        self.assertRegex(text(found), r"Map&gt; \u2192 Save 3 km \u2192 and 4 more")
+        self.assertRegex(found, r'class="chip end left">Left<')
+
+    def test_an_arrow_stays_with_the_chip_before_it(self):
+        found = journeys_of(journey("Map"))
+        self.assertRegex(
+            found,
+            r'<span class="hop"><span class="chip">Map</span>'
+            r'<span class="to">\u2192</span></span>',
+        )
+
+    def test_trouble_is_marked(self):
+        one = Journey(1, 1, (Chip("Sync failed", trouble=True),), Ending.LEFT)
+        self.assertIn('class="chip trouble">Sync failed<', journeys_of(one))
+
+    def test_each_way_to_end(self):
+        cases = {
+            (Ending.LEFT, None): 'left">Left<',
+            (Ending.CAME_BACK, 6): 'back">Came back day 6<',
+            (Ending.CAME_BACK, 0): 'back">Came back the same day<',
+            (Ending.NOT_YET, None): 'open">Too early to tell<',
+            (Ending.UNKNOWN, None): "open\">Can't tell, days are missing<",
+        }
+        for (ending, back_day), said in cases.items():
+            with self.subTest(said):
+                found = journeys_of(journey("Map", ending=ending, back_day=back_day))
+                self.assertIn(said, found)
+        self.assertNotIn(">Left<", journeys_of(journey("Map", ending=Ending.NOT_YET)))
+
+    def test_under_a_minute_and_one_step(self):
+        found = journeys_of(journey("Map", minutes=0))
+        self.assertIn("under 1 min, 1 step<", found)
+        self.assertNotIn("0 min", found)
+
+    def test_says_how_many_were_picked_of_how_many(self):
+        six = [journey("Map")] * 6
+        self.assertIn(
+            "6 new users picked at random of 40, no IDs",
+            journeys_of(*six, new_users=40),
+        )
+        self.assertIn("all 2 new users, no IDs", journeys_of(*six[:2]))
+        self.assertIn("the one new user, no ID", journeys_of(six[0]))
+
+    def test_nobody_new_and_missing_days_are_said(self):
+        self.assertIn("No new users in these days.", journeys_of())
+        self.assertIn("2 days have no data", journeys_of(missing=2))
+
+    def test_no_table_in_the_week_is_said(self):
+        found = flow_of(NewUserFlow(FirstSession(MONTH, 0, ())))
+        self.assertIn(
+            "The export has no data for the report's days yet.",
+            part(found, "Example journeys", "</section>"),
+        )
+
+    def test_is_full_width_when_there_are_journeys(self):
+        flow = NewUserFlow(
+            FirstSession(MONTH, 2, (Link(0, None, None, 2),)),
+            journeys=Journeys(MONTH, (journey("Map"),), 1),
+        )
+        self.assertIn('<section class="card wide journeys">', flow_of(flow))
+        self.assertIn('<section class="card journeys">', flow_of(NewUserFlow()))
 
 
 class NewUserStyleTest(unittest.TestCase):

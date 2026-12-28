@@ -17,6 +17,11 @@ apps. For new user charts it queries the daily Google Analytics export in the au
 The query returns one row per new user with the day, the days until they came back, the first
 session's length and the steps taken in it. It returns no user ID, device, country or time of day.
 
+The report shows totals from these rows, and as examples the first session of six new users picked
+at random: the steps in order, rounded minutes, and whether and after how many days they came back.
+No example carries a date or anything that says who it was. Like the rest of the report they are
+in the report's files on the author's computer and in the email.
+
 ## What it does with the data
 
 It builds one weekly report and emails it to the author. Nothing is sold, shared with anyone else,

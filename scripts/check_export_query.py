@@ -329,6 +329,14 @@ def worked_out(events: list[tuple]) -> NewUser | None:
     )
 
 
+def carried(users: list[NewUser]) -> tuple[list[int], int]:
+    """The counts the steps carry, and the first sessions' seconds in all."""
+    counts = [
+        step.count for user in users for step in user.steps if step.count is not None
+    ]
+    return counts, sum(user.seconds for user in users)
+
+
 def main() -> None:
     if len(sys.argv) != 2:
         raise SystemExit(__doc__)
@@ -369,6 +377,11 @@ def main() -> None:
     print(
         f"first session steps: {sum(kinds.values())}, by step {sorted(kinds.items())}"
     )
+    counts, seconds = carried(queried)
+    other_counts, other_seconds = carried(expected)
+    print(f"counts carried: query {len(counts)} adding up to {sum(counts)}, ", end="")
+    print(f"Python {len(other_counts)} adding up to {sum(other_counts)}")
+    print(f"first session seconds: query {seconds}, Python {other_seconds}")
     difference = Counter(queried) - Counter(expected)
     missing = Counter(expected) - Counter(queried)
     if difference or missing:
@@ -380,7 +393,7 @@ def main() -> None:
             for user in list(found)[:2]:
                 print(f"  {label}: {user}")
         raise SystemExit(1)
-    if len(queried) < FEWEST_USERS or len(kinds) < len(STEPS):
+    if len(queried) < FEWEST_USERS or len(kinds) < len(STEPS) or not counts:
         raise SystemExit("too little compared to prove anything")
     print("SAME")
 

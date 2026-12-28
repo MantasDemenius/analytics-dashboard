@@ -5,6 +5,7 @@ of the first later session, the first session's length and its configured steps.
 export's table days, which are the property's own, as in the rest of the Analytics section.
 """
 
+import random
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
@@ -18,7 +19,12 @@ from weekly_report.config import AppConfig, ExportConfig, PathStepConfig
 from weekly_report.model import (
     BACK_DAYS,
     DRAWN_STEPS,
+    Chip,
+    Compared,
+    Ending,
     FirstSession,
+    Journey,
+    Journeys,
     LastSteps,
     Link,
     NewUser,
@@ -37,6 +43,9 @@ SESSION_GAP_MINUTES = 30
 MAX_BYTES_BILLED = 10_000_000_000
 QUERY_WAIT_MS = 30_000
 ONLY_OPENED = "Only opened the app"
+STAYED_ROWS = 8
+JOURNEYS = 6
+MOST_CHIPS = 8
 UPDATE_FLAGS = ("update_with_analytics", "updated_with_analytics")
 BACKGROUND_EVENTS = (
     "app_clear_data",
@@ -297,22 +306,24 @@ def all_rows(
 
 
 def new_users(rows: list[dict]) -> list[NewUser]:
-    """One NewUser per response row."""
+    """One NewUser per response row. A row that does not read is not quoted in the error,
+    as errors reach the log and the page."""
+    try:
+        return [new_user(row) for row in rows]
+    except KeyError, TypeError, ValueError:
+        raise ValueError("unexpected row from the export") from None
 
+
+def new_user(row: dict) -> NewUser:
     def number(value: str | None) -> int | None:
         return None if value is None else int(value)
 
-    found = []
-    for row in rows:
-        first, back, seconds, steps = (cell["v"] for cell in row["f"])
-        taken = []
-        for step in steps or ():
-            kind, tally = (cell["v"] for cell in step["v"]["f"])
-            taken.append(Step(int(kind), number(tally)))
-        found.append(
-            NewUser(date.fromisoformat(first), number(back), int(seconds), tuple(taken))
-        )
-    return found
+    first, back, seconds, steps = (cell["v"] for cell in row["f"])
+    taken = []
+    for step in steps or ():
+        kind, tally = (cell["v"] for cell in step["v"]["f"])
+        taken.append(Step(int(kind), number(tally)))
+    return NewUser(date.fromisoformat(first), number(back), int(seconds), tuple(taken))
 
 
 def day_tables(names: Iterable[str]) -> list[date]:
@@ -360,6 +371,107 @@ def last_steps(
     return LastSteps(period, len(users), len(gone), tuple(bars))
 
 
+def compared(
+    users: Sequence[NewUser], steps: Sequence[PathStepConfig]
+) -> tuple[tuple[Compared, ...], tuple[str, ...]]:
+    """Who did each step, among those who came back and those who did not, the biggest
+    difference in shares first, and the steps left out past `STAYED_ROWS`.
+
+    The first configured `done` of a name counts every step of that name; each other one
+    counts only its own."""
+    plain: dict[str, str] = {}
+    for step in steps:
+        plain.setdefault(step.name, step.done)
+
+    def did(user: NewUser) -> set[str]:
+        configs = [steps[step.kind] for step in user.steps]
+        return {
+            done for config in configs for done in (config.done, plain[config.name])
+        }
+
+    back = [did(user) for user in users if user.came_back]
+    gone = [did(user) for user in users if not user.came_back]
+    rows = [
+        Compared(
+            done, sum(done in each for each in back), sum(done in each for each in gone)
+        )
+        for done in dict.fromkeys(step.done for step in steps)
+    ]
+
+    def difference(row: Compared) -> float:
+        stayed = row.back / len(back) if back else 0
+        left = row.gone / len(gone) if gone else 0
+        return abs(stayed - left)
+
+    ordered = sorted(
+        (row for row in rows if row.back or row.gone), key=difference, reverse=True
+    )
+    return (
+        tuple(ordered[:STAYED_ROWS]),
+        tuple(row.label for row in ordered[STAYED_ROWS:]),
+    )
+
+
+def chips(user: NewUser, steps: Sequence[PathStepConfig]) -> list[Chip]:
+    """The session's steps as journeys word them, a repeat counting once and adding its
+    counts up."""
+
+    def worded(step: Step) -> tuple[str, str | None, str | None]:
+        config = steps[step.kind]
+        return config.journey or config.name, config.journey_count, config.journey_one
+
+    found = []
+    for (label, counting, one), group in groupby(user.steps, worded):
+        run = list(group)
+        counts = [step.count for step in run if step.count is not None]
+        if counting and counts:
+            total = sum(counts)
+            wording = one if one and total == 1 else counting
+            label = wording.replace("{count}", str(total))
+        found.append(Chip(label, any(steps[step.kind].trouble for step in run)))
+    return found
+
+
+def journey(user: NewUser, steps: Sequence[PathStepConfig], ending: Ending) -> Journey:
+    taken = chips(user, steps)
+    return Journey(
+        minutes=(user.seconds + 30) // 60 if user.seconds >= 60 else 0,
+        steps=len(taken),
+        chips=tuple(taken[:MOST_CHIPS]) or (Chip(ONLY_OPENED),),
+        ending=ending,
+        back_day=user.back_day if ending is Ending.CAME_BACK else None,
+    )
+
+
+def ending(user: NewUser, last: date, have: set[date]) -> Ending:
+    """Somebody has left only when all their days to come back are read and none holds a
+    session."""
+    if user.came_back:
+        return Ending.CAME_BACK
+    days = followed(user.first_day)
+    if days[-1] > last:
+        return Ending.NOT_YET
+    return Ending.LEFT if have.issuperset(days) else Ending.UNKNOWN
+
+
+def journeys(
+    users: Sequence[NewUser],
+    steps: Sequence[PathStepConfig],
+    period: Period,
+    last: date,
+    have: set[date],
+    draw: random.Random,
+) -> Journeys:
+    """`JOURNEYS` of `users` as `draw` picks them. They are sorted first, as the export
+    returns rows in no set order."""
+    picked = draw.sample(sorted(users, key=repr), min(JOURNEYS, len(users)))
+    return Journeys(
+        period,
+        tuple(journey(user, steps, ending(user, last, have)) for user in picked),
+        len(users),
+    )
+
+
 def no_dataset(name: str, since: date | None, today: date) -> str:
     """`name`, when the export may still create it; an error once Analytics has been on for
     more than `DATASET_GRACE_DAYS`."""
@@ -391,14 +503,18 @@ def flow(
     read: ExportReader,
     export: ExportConfig,
     steps: Sequence[PathStepConfig],
-    until: date,
+    week: Period,
     today: date,
     since: date | None,
+    draw: random.Random,
 ) -> NewUserFlow:
-    """Both charts, up to the newest day with a table that is not after `until`.
+    """The charts, up to the newest day with a table that is not after the end of `week`,
+    the days the report covers.
 
-    The last steps are of new users whose `BACK_DAYS` days are over and all have a table.
+    The last steps are of new users whose `BACK_DAYS` days are over and all have a table,
+    and the journeys of those new in `week`.
     """
+    until = week.end
     tables = read.days()
     if tables is None:
         name = f"{export.project}.{export.dataset}"
@@ -445,14 +561,24 @@ def flow(
         old = Period(scan_from, back(LAST_STEPS_TO))
         if any(complete(day) for day in old.days() if day in have):
             counted = [user for user in among(old) if complete(user.first_day)]
+            rows, unshown = compared(counted, steps)
             gone = replace(
                 last_steps(counted, steps, old),
+                compared=rows,
+                unshown=unshown,
                 days=old.length - lacking(old),
                 missing=lacking(Period(old.start, last)),
                 left_out=len(among(old)) - len(counted),
             )
     shows_from = None if gone else promised(tables, today)
-    return NewUserFlow(first, gone, tables[0], shows_from)
+    examples = None
+    start = max(week.start, scan_from)
+    if start <= last:
+        own = Period(start, last)
+        examples = replace(
+            journeys(among(own), steps, own, last, have, draw), missing=lacking(own)
+        )
+    return NewUserFlow(first, gone, tables[0], shows_from, journeys=examples)
 
 
 def table_days(client, project: str, dataset: str) -> list[date] | None:
