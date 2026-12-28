@@ -2,7 +2,7 @@ import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
-from weekly_report.config import AppConfig
+from weekly_report.config import AnalyticsConfig, AppConfig
 from weekly_report.model import Analytics, Point, Retention, Unavailable
 from weekly_report.periods import Period
 from weekly_report.sources import analytics
@@ -26,7 +26,8 @@ def row(dimensions: list[str], *metrics: float) -> dict:
 class FakeProperty:
     """Answers `runReport` bodies the way the API does, from per day and per first day counts."""
 
-    def __init__(self, daily=None, first_days=None, totals=None):
+    def __init__(self, daily=None, first_days=None, totals=None, events=None):
+        self.events = events or {}
         self.daily = daily or {}
         self.first_days = first_days or {}
         self.totals = totals or {}
@@ -42,6 +43,8 @@ class FakeProperty:
             )
             for each in body["dateRanges"]
         }
+        if tuple(names) in self.events:
+            return self.events[tuple(names)]
         if names == ["date"]:
             days = ranges["days"].days()
             return [
@@ -64,7 +67,7 @@ class FakeProperty:
 
 
 def build(read, period=None, today=TODAY, since=None):
-    return analytics.analytics(read, today, period, since)
+    return analytics.analytics(read, today, period, AnalyticsConfig("1", since))
 
 
 class ReportBodyTest(unittest.TestCase):

@@ -1,9 +1,10 @@
 """Chart.js configurations, as plain dicts the page turns into JSON."""
 
 from dataclasses import dataclass
+from datetime import date
 
 from weekly_report.formatting import short_day
-from weekly_report.model import Point, Retention
+from weekly_report.model import Choices, Point, Retention, SearchMisses
 
 BLUE = "#2a78d6"
 ORANGE = "#d9622b"
@@ -159,6 +160,50 @@ def retention_bars(retention: tuple[Retention, ...]) -> dict:
     ]
     config["options"]["scales"]["y"]["title"] = {"display": True, "text": "%"}
     config["options"]["scales"]["x"]["ticks"]["autoSkip"] = False
+    return config
+
+
+def marked(values: list[float | None], index: int) -> bool:
+    """The last point, and a point with no neighbour to draw a line to."""
+    near = values[index - 1 : index] + values[index + 1 : index + 2]
+    return index == len(values) - 1 or all(value is None for value in near)
+
+
+def miss_lines(misses: SearchMisses) -> dict:
+    """A line per group of users; a period without their searches is a gap, and a period
+    between two gaps keeps its dot."""
+    colours = (ORANGE, BLUE)
+    series = tuple(
+        Series(label, tuple(map(Point, misses.starts, values)), colour)
+        for (label, values), colour in zip(misses.groups, colours, strict=True)
+    )
+    config = trend_lines(*series)
+    for line in config["data"]["datasets"]:
+        values = line["data"]
+        line["data"] = [None if value is None else round(value, 1) for value in values]
+        line["pointRadius"] = [
+            3.5 if value is not None and marked(values, index) else 0
+            for index, value in enumerate(values)
+        ]
+    config["options"]["scales"]["y"]["title"] = {"display": True, "text": "%"}
+    return config
+
+
+def choice_bars(choices: Choices) -> dict:
+    """One bar per category, a layer per split value, every category named."""
+    colours = (BLUE, ORANGE, *UNIT_COLOURS[2:])
+    series = tuple(
+        Series(
+            label,
+            tuple(Point(date.min, value) for value in values),
+            colours[index % len(colours)],
+        )
+        for index, (label, values) in enumerate(choices.splits)
+    )
+    config = bar_chart(series, list(choices.categories), stacked=True)
+    for layer in config["data"]["datasets"]:
+        layer |= {"borderColor": "#ffffff", "borderWidth": {"top": 1}}
+    config["options"]["scales"]["x"]["ticks"] = {"autoSkip": False, "maxRotation": 60}
     return config
 
 

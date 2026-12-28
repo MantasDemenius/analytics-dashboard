@@ -4,14 +4,72 @@ from datetime import date
 from pathlib import Path
 
 from weekly_report.config import (
+    AnalyticsConfig,
     AppConfig,
+    ChoicesConfig,
     ConfigError,
+    FeatureConfig,
+    FeaturesConfig,
+    FunnelConfig,
     ReportConfig,
+    ScreenGroupConfig,
+    ScreensConfig,
+    SearchesConfig,
+    StepConfig,
     load_apps,
     load_report,
 )
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example"
+EXAMPLE_ANALYTICS = AnalyticsConfig(
+    property="123456789",
+    since=date(2026, 1, 15),
+    funnels=(
+        FunnelConfig(
+            "First steps",
+            "new users",
+            "Where do new users stop?",
+            (
+                StepConfig("Opened the app", event="first_open"),
+                StepConfig("Looked at the list", screen="list"),
+                StepConfig("Saved an item", event="item_saved"),
+            ),
+            from_new_users=True,
+        ),
+    ),
+    features=FeaturesConfig(
+        "What people use",
+        (
+            FeatureConfig("Saved an item", "item_saved"),
+            FeatureConfig("Shared an item", "item_shared"),
+        ),
+    ),
+    screens=ScreensConfig(
+        "Where the time goes",
+        (
+            ScreenGroupConfig("List", ("list",)),
+            ScreenGroupConfig("Help", ("help", "help_topic")),
+        ),
+    ),
+    searches=SearchesConfig(
+        "Searches that find nothing",
+        "Do people think things are missing?",
+        event="search",
+        results_parameter="results",
+        count_property="own_count",
+        one_label="Never added any",
+        more_label="Added their own",
+    ),
+    choices=ChoicesConfig(
+        "What they make",
+        "lists created",
+        "Colours, split by size",
+        event="list_created",
+        by="colour",
+        split="size",
+        labels={"s": "Small", "l": "Large"},
+    ),
+)
 
 
 class ExampleConfigTest(unittest.TestCase):
@@ -27,8 +85,7 @@ class ExampleConfigTest(unittest.TestCase):
                     play_bucket="pubsite_prod_rev_01234567890123456789",
                     feedback_collection="feedback",
                     service_account_key=Path("config/apps/myapp-service-account.json"),
-                    analytics_property="123456789",
-                    analytics_since=date(2026, 1, 15),
+                    analytics=EXAMPLE_ANALYTICS,
                 )
             ],
         )
@@ -76,11 +133,62 @@ class LoadAppsTest(unittest.TestCase):
         self.assertIn("first.toml", str(raised.exception))
 
     def test_analytics_is_optional(self):
-        text = self.example_text().replace("analytics_", "# analytics_")
-        self.write_app("first", text)
+        self.write_app("first", self.without_analytics())
         [app] = load_apps(self.apps)
-        self.assertIsNone(app.analytics_property)
-        self.assertIsNone(app.analytics_since)
+        self.assertIsNone(app.analytics)
+
+    def without_analytics(self) -> str:
+        return self.example_text().split("[analytics]")[0]
+
+    def load_analytics(self, text: str) -> AnalyticsConfig:
+        self.write_app("first", self.without_analytics() + text)
+        [app] = load_apps(self.apps)
+        return app.analytics
+
+    def test_every_chart_is_optional(self):
+        self.assertEqual(
+            self.load_analytics('[analytics]\nproperty = "1"\n'),
+            AnalyticsConfig("1"),
+        )
+
+    def test_a_bad_chart_entry_names_the_file_and_the_key(self):
+        funnel = '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'
+        cases = {
+            "": "property",
+            "property = 1\n": "analytics.property",
+            'property = "1"\nsince = "2026-01-15"\n': "analytics.since",
+            'property = "1"\nfunel = 1\n': "funel",
+            'property = "1"\nfunnels = 1\n': "analytics.funnels",
+            'property = "1"\n' + funnel: "steps",
+            'property = "1"\n' + funnel + "steps = []\n": "analytics.funnels[0].steps",
+            'property = "1"\n' + funnel + 'steps = [{label = "a"}]\n': (
+                "analytics.funnels[0].steps[0]"
+            ),
+            'property = "1"\n'
+            + funnel
+            + 'steps = [{label = "a", event = "e", screen = "s"}]\n': "screen",
+            'property = "1"\n'
+            + funnel
+            + 'from_new_users = "yes"\nsteps = [{label = "a", event = "e"}]\n': (
+                "from_new_users"
+            ),
+            'property = "1"\n[analytics.features]\ntitle = "t"\n': "items",
+            'property = "1"\n[analytics.features]\ntitle = "t"\n'
+            'items = [{label = "a"}]\n': "analytics.features.items[0] is missing event",
+            'property = "1"\n[analytics.screens]\ntitle = "t"\n'
+            'items = [{label = "a", screens = "x"}]\n': "screens",
+            'property = "1"\n[analytics.searches]\ntitle = "t"\n': "question",
+            'property = "1"\n[analytics.choices]\ntitle = "t"\n': "analytics.choices",
+            'property = "1"\n[analytics.choices]\ntitle = "t"\nwhat = "w"\n'
+            'question = "q"\nevent = "e"\nby = "b"\nsplit = "s"\n'
+            "labels = {a = 1}\n": "analytics.choices.labels",
+        }
+        for text, named in cases.items():
+            with self.subTest(named):
+                with self.assertRaises(ConfigError) as raised:
+                    self.load_analytics("[analytics]\n" + text)
+                self.assertIn("first.toml", str(raised.exception))
+                self.assertIn(named, str(raised.exception))
 
     def test_no_app_files_is_an_error(self):
         with self.assertRaises(ConfigError) as raised:

@@ -1,8 +1,8 @@
 """Reads `config/apps/*.toml` (one per app) and `config/report.toml`; `config.example/` shows every key."""
 
 import tomllib
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import MISSING, dataclass, field, fields
+from datetime import date, datetime
 from pathlib import Path
 
 APPS_DIR = Path("config/apps")
@@ -21,6 +21,83 @@ class ConfigError(Exception):
 
 
 @dataclass(frozen=True)
+class StepConfig:
+    """One funnel step: the users who sent `event`, or who saw `screen`."""
+
+    label: str
+    event: str | None = None
+    screen: str | None = None
+
+
+@dataclass(frozen=True)
+class FunnelConfig:
+    title: str
+    who: str
+    question: str
+    steps: tuple[StepConfig, ...]
+    from_new_users: bool = False
+
+
+@dataclass(frozen=True)
+class FeatureConfig:
+    label: str
+    event: str
+
+
+@dataclass(frozen=True)
+class FeaturesConfig:
+    title: str
+    items: tuple[FeatureConfig, ...]
+
+
+@dataclass(frozen=True)
+class ScreenGroupConfig:
+    label: str
+    screens: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class ScreensConfig:
+    title: str
+    items: tuple[ScreenGroupConfig, ...]
+
+
+@dataclass(frozen=True)
+class SearchesConfig:
+    title: str
+    question: str
+    event: str
+    results_parameter: str
+    count_property: str
+    one_label: str
+    more_label: str
+
+
+@dataclass(frozen=True)
+class ChoicesConfig:
+    title: str
+    what: str
+    question: str
+    event: str
+    by: str
+    split: str
+    labels: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class AnalyticsConfig:
+    """The app's Analytics property and its charts; a chart without config is left out."""
+
+    property: str
+    since: date | None = None
+    funnels: tuple[FunnelConfig, ...] = ()
+    features: FeaturesConfig | None = None
+    screens: ScreensConfig | None = None
+    searches: SearchesConfig | None = None
+    choices: ChoicesConfig | None = None
+
+
+@dataclass(frozen=True)
 class AppConfig:
     name: str
     firebase_project: str
@@ -29,8 +106,7 @@ class AppConfig:
     play_bucket: str
     feedback_collection: str
     service_account_key: Path
-    analytics_property: str | None = None
-    analytics_since: date | None = None
+    analytics: AnalyticsConfig | None = None
 
 
 @dataclass(frozen=True)
@@ -53,6 +129,153 @@ def _require(data: dict, keys: list[str], path: Path) -> None:
         raise ConfigError(f"{path} is missing {', '.join(missing)}")
 
 
+@dataclass(frozen=True)
+class Entry:
+    """A table of the app config, named by its key in errors."""
+
+    path: Path
+    key: str
+    values: dict
+
+    @classmethod
+    def of(cls, path: Path, key: str, value: object, kind: type) -> Entry:
+        """`value` as a table holding `kind`'s fields: all without a default, and no others."""
+        if not isinstance(value, dict):
+            raise ConfigError(f"{path}: {key} must be a table")
+        missing = [
+            each.name
+            for each in fields(kind)
+            if each.default is MISSING
+            and each.default_factory is MISSING
+            and each.name not in value
+        ]
+        if missing:
+            raise ConfigError(f"{path}: {key} is missing {', '.join(missing)}")
+        unknown = value.keys() - {each.name for each in fields(kind)}
+        if unknown:
+            raise ConfigError(f"{path}: {key} has unknown {', '.join(sorted(unknown))}")
+        return cls(path, key, value)
+
+    def error(self, name: str, needed: str) -> ConfigError:
+        return ConfigError(f"{self.path}: {self.key}.{name} must be {needed}")
+
+    def text(self, name: str) -> str:
+        value = self.values[name]
+        if not isinstance(value, str) or not value:
+            raise self.error(name, "a non-empty string")
+        return value
+
+    def texts(self, *names: str) -> dict[str, str]:
+        return {name: self.text(name) for name in names}
+
+    def items(self, name: str) -> list:
+        value = self.values[name]
+        if not isinstance(value, list) or not value:
+            raise self.error(name, "a non-empty list")
+        return value
+
+    def entries(self, name: str, kind: type) -> list[Entry]:
+        return [
+            Entry.of(self.path, f"{self.key}.{name}[{index}]", value, kind)
+            for index, value in enumerate(self.items(name))
+        ]
+
+    def table(self, name: str, kind: type) -> Entry | None:
+        if name not in self.values:
+            return None
+        return Entry.of(self.path, f"{self.key}.{name}", self.values[name], kind)
+
+
+def _step(entry: Entry) -> StepConfig:
+    kinds = [name for name in ("event", "screen") if name in entry.values]
+    if len(kinds) != 1:
+        raise ConfigError(f"{entry.path}: {entry.key} needs one of event or screen")
+    return StepConfig(**entry.texts("label", *kinds))
+
+
+def _funnel(entry: Entry) -> FunnelConfig:
+    from_new_users = entry.values.get("from_new_users", False)
+    if not isinstance(from_new_users, bool):
+        raise entry.error("from_new_users", "true or false")
+    return FunnelConfig(
+        steps=tuple(_step(each) for each in entry.entries("steps", StepConfig)),
+        from_new_users=from_new_users,
+        **entry.texts("title", "who", "question"),
+    )
+
+
+def _features(entry: Entry) -> FeaturesConfig:
+    return FeaturesConfig(
+        entry.text("title"),
+        tuple(
+            FeatureConfig(**each.texts("label", "event"))
+            for each in entry.entries("items", FeatureConfig)
+        ),
+    )
+
+
+def _screen_group(entry: Entry) -> ScreenGroupConfig:
+    screens = entry.items("screens")
+    if not all(isinstance(screen, str) for screen in screens):
+        raise entry.error("screens", "a list of screen names")
+    return ScreenGroupConfig(entry.text("label"), tuple(screens))
+
+
+def _screens(entry: Entry) -> ScreensConfig:
+    return ScreensConfig(
+        entry.text("title"),
+        tuple(
+            _screen_group(each) for each in entry.entries("items", ScreenGroupConfig)
+        ),
+    )
+
+
+def _searches(entry: Entry) -> SearchesConfig:
+    return SearchesConfig(
+        **entry.texts(*(each.name for each in fields(SearchesConfig)))
+    )
+
+
+def _choices(entry: Entry) -> ChoicesConfig:
+    labels = entry.values.get("labels", {})
+    if not isinstance(labels, dict) or not all(
+        isinstance(label, str) for label in labels.values()
+    ):
+        raise entry.error("labels", "a table of strings")
+    return ChoicesConfig(
+        labels=labels,
+        **entry.texts("title", "what", "question", "event", "by", "split"),
+    )
+
+
+def _analytics(value: object, path: Path) -> AnalyticsConfig:
+    entry = Entry.of(path, "analytics", value, AnalyticsConfig)
+    since = entry.values.get("since")
+    if since is not None and (
+        not isinstance(since, date) or isinstance(since, datetime)
+    ):
+        raise entry.error("since", "a date written as YYYY-MM-DD without quotes")
+    funnels = (
+        entry.entries("funnels", FunnelConfig) if "funnels" in entry.values else []
+    )
+    charts = {
+        name: build(table)
+        for name, kind, build in (
+            ("features", FeaturesConfig, _features),
+            ("screens", ScreensConfig, _screens),
+            ("searches", SearchesConfig, _searches),
+            ("choices", ChoicesConfig, _choices),
+        )
+        if (table := entry.table(name, kind))
+    }
+    return AnalyticsConfig(
+        entry.text("property"),
+        since,
+        tuple(_funnel(each) for each in funnels),
+        **charts,
+    )
+
+
 def load_apps(apps_dir: Path = APPS_DIR) -> list[AppConfig]:
     paths = sorted(apps_dir.glob("*.toml"))
     if not paths:
@@ -65,8 +288,9 @@ def load_apps(apps_dir: Path = APPS_DIR) -> list[AppConfig]:
             AppConfig(
                 name=path.stem,
                 service_account_key=Path(data["service_account_key"]),
-                analytics_property=data.get("analytics_property"),
-                analytics_since=data.get("analytics_since"),
+                analytics=(
+                    _analytics(data["analytics"], path) if "analytics" in data else None
+                ),
                 **{key: data[key] for key in APP_KEYS},
             )
         )

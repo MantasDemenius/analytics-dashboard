@@ -286,6 +286,7 @@ def analytics(
     coverage=None,
     active=ANALYTICS_ACTIVE,
     next_day=NEXT_DAY,
+    **charts,
 ):
     coverage = coverage or Coverage(ANALYTICS_WEEK)
     days = coverage.covered.days()
@@ -302,6 +303,7 @@ def analytics(
         new_includes_updates=updating,
         next_day_includes_updates=updating,
         retention_includes_updates=updating,
+        **charts,
     )
 
 

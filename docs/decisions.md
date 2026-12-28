@@ -98,7 +98,7 @@ weekly report covering every app, built so later apps plug in through config.
 | Crashlytics | crash free users %, **every issue** (not a top N), new and regressed issues called out | Crashlytics REST API (`firebasecrashlytics` `v1alpha`), read with a service account. See "Crashlytics source" below |
 | Feedback | count and **full text of every new report**, both kinds (bug and feedback) | The app's Firestore feedback collection, read with a service account (client rules allow no reads) |
 | AdMob | how the ads are doing: earnings, impressions, eCPM, **per ad unit**, plus earnings growth over time | AdMob API. Needs a one time OAuth login as the author; AdMob does not accept service accounts |
-| Analytics (phase 2) | active and new users, retention, minutes per user; feature usage, funnels and a new user's first session still to come | GA4 Data API. See "Google Analytics" below |
+| Analytics (phase 2) | active and new users, retention, minutes per user, funnels, feature usage, time per screen, empty searches, counts by parameter; a new user's first session still to come | GA4 Data API. See "Google Analytics" below |
 
 Not wanted: % of users on the latest version.
 
@@ -355,8 +355,11 @@ scope `admob.report`), for the last 7 days:
 Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Data API (`v1beta`, scope
 `analytics.readonly`; the service account is a Viewer on the property).
 
-- **Config:** `analytics_property` turns the section on. An app without it has no section, no cards
-  and no failure. `analytics_since` is the day its first version with Analytics came out.
+- **Config:** the app's `[analytics]` table turns the section on: `property`, and `since`, the day
+  its first version with Analytics came out. An app without the table has no section, no cards and no
+  failure. Every chart below the first two has its own table under it, with its titles, labels, event
+  names, parameters and user property; a chart without one is left out, and an incomplete one is a
+  config error naming the file and the key.
 - **Active users are asked for per period,** never added up from days: a user active on three days is
   one user. A report takes four date ranges at most, so 12 periods are three calls. With several
   ranges the API adds the range's name to each row by itself; asking for `dateRange` is refused.
@@ -369,10 +372,10 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
   users a week, one person moves a weekly number by two or three points.
 - **Existing users look new.** Whoever had the app before logs a first open when they update to the
   first version with Analytics, and this API cannot tell them apart. For 28 days after
-  `analytics_since` the New users card says so. The next day card and the retention chart look further
+  `since` the New users card says so. The next day card and the retention chart look further
   back, so they say so for longer. The 28 days are a guess at how long most take to update.
 - **Before the first version with Analytics nothing is zero, it is unknown.** Periods before
-  `analytics_since` (or before the first active day, when it is not set) are left out of the trends,
+  `since` (or before the first active day, when it is not set) are left out of the trends,
   and a period is compared only when the one before it was measured from its first day. "Came back
   next day" shows no number while there is nobody to count.
 - **The API refuses days before 2015-08-14,** which 12 periods of a year reach, so ranges start there
@@ -380,6 +383,21 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
 - **Freshness is not settled.** A Monday run shows the week that just ended, like the other fast
   sources. Phones that were offline send their events late, so its last days may still rise.
 - Days are in the property's own time zone.
+- **Funnels** come from `runFunnelReport`, which only `v1alpha` has and the bundled API
+  descriptions lack, so that client is built with `static_discovery=False`. Each funnel is one call
+  over the last 28 days of the range. A step nobody reached has no row and counts as 0. A screen step
+  filters on `unifiedScreenName`. The API cannot leave out users who updated, so a funnel marked
+  `from_new_users` carries the same note as the New users card.
+- **Features** are each event's users over the period's active users. **Screens** are shares of
+  engagement time. Time on "(not set)" is left out of the shares and of their total, because it is a
+  large part of the time and says nothing. Screens not in the config are summed as Other. Changes are
+  in points, between the rounded numbers shown, and only when the period before was measured from its
+  first day.
+- **Searches that find nothing** splits users whose count is one from those with more, by a user
+  property. A period in which a group made no search is a gap, not zero.
+- **Counts by parameter** cover 84 days and leave out "(not set)".
+- Each of these charts is one report. Custom parameters and user properties must be registered as
+  custom dimensions in Analytics first.
 
 ## Report layout
 
@@ -527,7 +545,7 @@ src/weekly_report/
     crashlytics.py   Crashlytics reports
     feedback.py      Firestore user feedback
     admob.py         AdMob network reports
-    analytics.py     Google Analytics users, retention and time in the app
+    analytics.py     Google Analytics users, retention, funnels and what people do
   formatting.py      how numbers and changes are written, and the texts that stand in
   headlines.py       Headline, the CARDS, GLANCE and SECTIONS registries, cells and figures
   charts.py          Chart.js configurations as plain dicts

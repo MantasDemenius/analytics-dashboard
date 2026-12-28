@@ -335,6 +335,71 @@ class Retention:
 
 
 @dataclass(frozen=True)
+class FunnelStep:
+    """`percent` is of the first step's users; `lost` is the percent of these who did not reach
+    the next step, None for the last step and when there is nobody here."""
+
+    label: str
+    users: float
+    percent: float
+    lost: float | None
+
+
+@dataclass(frozen=True)
+class Funnel:
+    title: str
+    who: str
+    question: str
+    steps: tuple[FunnelStep, ...]
+    includes_updates: bool = False
+
+    @property
+    def empty(self) -> bool:
+        return not any(step.users for step in self.steps)
+
+
+@dataclass(frozen=True)
+class Share:
+    """A percent and its change in points, None when the period before was not measured."""
+
+    label: str
+    percent: float
+    change: float | None
+
+
+@dataclass(frozen=True)
+class Shares:
+    title: str
+    items: tuple[Share, ...]
+
+
+@dataclass(frozen=True)
+class SearchMisses:
+    """Per group of users, the percent of searches that found nothing in each period starting
+    on `starts`; None where the group made no search."""
+
+    title: str
+    question: str
+    starts: tuple[date, ...]
+    groups: tuple[tuple[str, tuple[float | None, ...]], ...]
+
+    @property
+    def empty(self) -> bool:
+        return all(value is None for _, values in self.groups for value in values)
+
+
+@dataclass(frozen=True)
+class Choices:
+    """Counts per category, the most frequent first, in one layer per split value."""
+
+    title: str
+    what: str
+    question: str
+    categories: tuple[str, ...]
+    splits: tuple[tuple[str, tuple[float, ...]], ...]
+
+
+@dataclass(frozen=True)
 class Analytics:
     """Who uses the app, how long, and whether new users come back.
 
@@ -343,6 +408,7 @@ class Analytics:
     None when there was nobody to count.
     `retention` covers 12 weeks of new users per day counted. The flags say that new users
     may still hold existing ones who updated to the app's first version with Analytics.
+    A chart the app's config leaves out is empty or None.
     """
 
     coverage: Coverage
@@ -355,6 +421,11 @@ class Analytics:
     new_includes_updates: bool = False
     next_day_includes_updates: bool = False
     retention_includes_updates: bool = False
+    funnels: tuple[Funnel, ...] = ()
+    features: Shares | None = None
+    screens: Shares | None = None
+    searches: SearchMisses | None = None
+    choices: Choices | None = None
 
 
 @dataclass(frozen=True)

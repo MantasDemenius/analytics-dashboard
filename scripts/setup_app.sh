@@ -315,6 +315,10 @@ write_env PLAY_BUCKET "$PLAY_BUCKET"
 remember_identifier "$PLAY_BUCKET"
 ask FEEDBACK_COLLECTION "Firestore collection holding the app's feedback (e.g. feedback):"
 write_env FEEDBACK_COLLECTION "$FEEDBACK_COLLECTION"
+if [[ -f "$APP_CONFIG" ]]; then
+  cp "$APP_CONFIG" "$APP_CONFIG.bak"
+  warn "Rewriting $APP_CONFIG. Copy any chart tables you added back from $APP_CONFIG.bak."
+fi
 cat > "$APP_CONFIG" <<TOML
 firebase_project = "$FIREBASE_PROJECT"
 firebase_app_id = "$FIREBASE_APP_ID"
@@ -340,7 +344,8 @@ if confirm "Does a released version of this app send Google Analytics events?"; 
     warn "Write it as YYYY-MM-DD."
   done
   write_env ANALYTICS_SINCE "$ANALYTICS_SINCE"
-  printf 'analytics_property = "%s"\nanalytics_since = %s\n' "$ANALYTICS_PROPERTY" "$ANALYTICS_SINCE" >> "$APP_CONFIG"
+  printf '\n[analytics]\nproperty = "%s"\nsince = %s\n' "$ANALYTICS_PROPERTY" "$ANALYTICS_SINCE" >> "$APP_CONFIG"
+  note "For funnels and the other charts, add their tables as config.example/apps/myapp.toml shows."
 else
   note "The report leaves the Analytics section out for this app."
 fi

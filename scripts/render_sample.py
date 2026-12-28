@@ -18,7 +18,8 @@ different formats with unit days missing, a currency other than USD, a long unit
 ending inside the range, an account with no traffic and 24 months of earnings.
 Analytics is built from made-up API shaped rows through the real source: a settled app, an app
 whose existing users are still updating to its first version with Analytics, too new for the later
-retention days and with data ending inside the range, and an app with no Analytics.
+retention days and with data ending inside the range, an app with only some of the charts, a
+funnel nobody entered and a feature nobody used, and an app with no Analytics.
 
 Run: uv run python scripts/render_sample.py
 """
@@ -28,6 +29,17 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from weekly_report import pdf
+from weekly_report.config import (
+    AnalyticsConfig,
+    ChoicesConfig,
+    FeatureConfig,
+    FeaturesConfig,
+    FunnelConfig,
+    ScreenGroupConfig,
+    ScreensConfig,
+    SearchesConfig,
+    StepConfig,
+)
 from weekly_report.model import (
     AdMob,
     Analytics,
@@ -574,8 +586,108 @@ def admob_section(
     return admob.admob(read, today, ADMOB_WEEK)
 
 
+EXAMPLE_FUNNELS = (
+    FunnelConfig(
+        "First steps",
+        "new users",
+        "Where do new users stop?",
+        (
+            StepConfig("Opened the app", event="first_open"),
+            StepConfig("Created a first list", event="list_created"),
+            StepConfig("Added an item", event="item_added"),
+            StepConfig("Ticked an item", event="item_ticked"),
+            StepConfig("Shared a list", event="list_shared"),
+        ),
+        from_new_users=True,
+    ),
+    FunnelConfig(
+        "Adding your own",
+        "users who opened Settings",
+        "Where does adding lose people?",
+        (
+            StepConfig("Opened Settings", screen="settings"),
+            StepConfig("Opened upload page", event="upload_page_opened"),
+            StepConfig("Started an upload", event="upload_started"),
+            StepConfig("Upload worked", event="upload_succeeded"),
+            StepConfig("Switched folders", event="folder_switched"),
+        ),
+    ),
+)
+EXAMPLE_FEATURES = (
+    ("Ticked items", 0.46, 0.44),
+    ("Shared a list", 0.31, 0.28),
+    ("Searched the items", 0.28, 0.29),
+    ("Cleared a list", 0.19, 0.18),
+    ("Made a custom folder", 0.08, 0.08),
+    ("Pinned a list", 0.06, 0.05),
+    ("Watched a tip video", 0.03, 0.03),
+    ("Printed a list", 0.004, 0.02),
+    ("Tapped upgrade", 0, 0),
+)
+EXAMPLE_SCREENS = (
+    ("List", 470, 460),
+    ("Item details", 210, 220),
+    ("Item catalogue", 130, 130),
+    ("Help and guides", 80, 70),
+    ("List edit", 50, 50),
+    ("Filters", 40, 50),
+    ("Settings", 4, 6),
+)
+EXAMPLE_COLOURS = (
+    ("Ultramarine", 61, 44),
+    ("Vermilion", 38, 35),
+    ("Emerald", 31, 27),
+    ("Saffron", 27, 25),
+    ("Turquoise", 29, 19),
+    ("Burgundy", 24, 17),
+    ("Lavender", 18, 16),
+    ("Charcoal", 11, 9),
+)
+EXAMPLE_CHARTS = {
+    "funnels": EXAMPLE_FUNNELS,
+    "features": FeaturesConfig(
+        "What people use",
+        tuple(
+            FeatureConfig(label, f"feature_{index}")
+            for index, (label, *_) in enumerate(EXAMPLE_FEATURES)
+        ),
+    ),
+    "screens": ScreensConfig(
+        "Where the time goes",
+        tuple(ScreenGroupConfig(label, (label,)) for label, *_ in EXAMPLE_SCREENS),
+    ),
+    "searches": SearchesConfig(
+        "Searches that find nothing",
+        "Do people think things are missing?",
+        event="search",
+        results_parameter="results",
+        count_property="own_count",
+        one_label="Never added any",
+        more_label="Added their own",
+    ),
+    "choices": ChoicesConfig(
+        "What they make",
+        "lists created",
+        "Colours, split by size",
+        event="list_created",
+        by="colour",
+        split="size",
+        labels={"s": "Small lists", "l": "Large lists"},
+    ),
+}
+FUNNEL_USERS = {
+    "First steps": (134, 87, 58, 41, 19),
+    "Adding your own": (312, 118, 61, 49, 33),
+}
+
+
 def analytics_section(
-    users: int, new: int, since: date | None = None, today: date = ANALYTICS_TODAY
+    users: int,
+    new: int,
+    since: date | None = None,
+    today: date = ANALYTICS_TODAY,
+    charts: dict = EXAMPLE_CHARTS,
+    funnel_users: dict = FUNNEL_USERS,
 ) -> Analytics | Unavailable:
     """Made-up users from `since`, or from long before when there is none; about one new user
     in seven comes back the next day and fewer each day after."""
@@ -593,7 +705,62 @@ def analytics_section(
             "metricValues": [{"value": str(round(value))} for value in metrics],
         }
 
+    def chart_rows(names: list[str]) -> list[dict] | None:
+        if names == ["eventName"]:
+            return [
+                row([f"feature_{index}", when], users * share)
+                for index, (_, *shares) in enumerate(EXAMPLE_FEATURES)
+                for when, share in zip(("now", "before"), shares, strict=True)
+                if share
+            ]
+        if names == ["unifiedScreenName"]:
+            return [
+                row([screen, when], seconds)
+                for screen, *both in (
+                    *EXAMPLE_SCREENS,
+                    ("Elsewhere", 16, 14),
+                    ("(not set)", 900, 900),
+                )
+                for when, seconds in zip(("now", "before"), both, strict=True)
+            ]
+        if names == ["customEvent:colour", "customEvent:size"]:
+            return [
+                row([colour, size], count)
+                for colour, *counts in EXAMPLE_COLOURS
+                for size, count in zip(("s", "l"), counts, strict=True)
+            ]
+        if names == ["date", "customEvent:results", "customUser:own_count"]:
+            days = ANALYTICS_WEEK.days()[-1]
+            return [
+                row(
+                    [f"{day:%Y%m%d}", results, owned],
+                    100 * share * swing(day),
+                )
+                for day in (days - timedelta(days=back) for back in range(84))
+                if since is None or day >= since
+                for owned, missed in (("1", 0.39), ("3", 0.11))
+                for results, share in (("0", missed), ("4", 1 - missed))
+            ]
+        return None
+
+    def read_funnel(body: dict) -> list[dict]:
+        steps = [each["name"] for each in body["funnel"]["steps"]]
+        title = next(
+            funnel.title
+            for funnel in EXAMPLE_FUNNELS
+            if funnel.steps[0].label == steps[0]
+        )
+        return [
+            row([f"{number}. {label}"], count)
+            for number, (label, count) in enumerate(
+                zip(steps, funnel_users.get(title, ()), strict=False), start=1
+            )
+        ]
+
     def read(body: dict) -> list[dict]:
+        names = [each["name"] for each in body["dimensions"]]
+        if (found := chart_rows(names)) is not None:
+            return found
         periods = [
             Period(
                 max(date.fromisoformat(each["startDate"]), since or date.min),
@@ -625,7 +792,13 @@ def analytics_section(
             if first + timedelta(days=after) <= days[-1]
         ]
 
-    return analytics.analytics(read, today, ANALYTICS_WEEK, since)
+    return analytics.analytics(
+        read,
+        today,
+        ANALYTICS_WEEK,
+        AnalyticsConfig("0", since, **charts),
+        read_funnel,
+    )
 
 
 def flat_week() -> dict[date, float]:
@@ -701,7 +874,11 @@ def sample() -> Report:
                     monthly_base=95000,
                 ),
                 analytics_section(
-                    60, 6, since=date(2026, 10, 19), today=date(2026, 10, 31)
+                    60,
+                    6,
+                    since=date(2026, 10, 19),
+                    today=date(2026, 10, 31),
+                    funnel_users={"First steps": (23, 9, 4), "Adding your own": (31,)},
                 ),
             ),
             AppReport(
@@ -713,6 +890,25 @@ def sample() -> Report:
                 crashlytics_section(99.1, 0, (), trend=1),
                 feedback_section((), (0, 0, 3, 1), unhandled=0),
                 admob_section((), "USD"),
+            ),
+            AppReport(
+                "Sixth App",
+                growth(flat_week(), swinging(BUCKET_WEEK, 20, 0.02, 20)),
+                listing(listing_visitors(380), rate=0.2),
+                reviews_section({}, 0),
+                vitals_section(crash=(1.09, 1.4), anr=(0.3, 0.3)),
+                crashlytics_section(99.1, 0, (), trend=1),
+                feedback_section((), (0, 0, 3, 1), unhandled=0),
+                admob_section((), "USD"),
+                analytics_section(
+                    90,
+                    4,
+                    charts={
+                        "funnels": EXAMPLE_FUNNELS[1:],
+                        "features": EXAMPLE_CHARTS["features"],
+                    },
+                    funnel_users={},
+                ),
             ),
             AppReport(
                 "Fourth App",

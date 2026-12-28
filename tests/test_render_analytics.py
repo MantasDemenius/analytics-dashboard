@@ -20,7 +20,17 @@ from weekly_report.headlines import (
     NEW_USERS,
     NEXT_DAY_USERS,
 )
-from weekly_report.model import Failure, Metric, Retention
+from weekly_report.model import (
+    Choices,
+    Failure,
+    Funnel,
+    FunnelStep,
+    Metric,
+    Retention,
+    SearchMisses,
+    Share,
+    Shares,
+)
 
 FOUR = (ACTIVE_USERS, NEW_USERS, NEXT_DAY_USERS, MINUTES_PER_USER)
 UPDATED = "Includes existing users who updated"
@@ -104,6 +114,116 @@ class AnalyticsSectionTest(unittest.TestCase):
         )
         self.assertIn(warning, during)
         self.assertNotIn(warning, page(analytics()))
+
+
+FUNNEL = Funnel(
+    "Getting going",
+    "new users",
+    "Where do they stop?",
+    (
+        FunnelStep("Opened", 1200, 100, 35),
+        FunnelStep("Saved", 780, 65, 0),
+        FunnelStep("Shared", 780, 65, None),
+    ),
+)
+MISSES = SearchMisses(
+    "Searches that find nothing",
+    "Is something missing?",
+    tuple(point.day for point in weekly_trend(1)[-4:]),
+    (("One folder", (40.0, None, 36.04, None)), ("More folders", (None,) * 4)),
+)
+CHOICES = Choices(
+    "What they make",
+    "lists created",
+    "By colour and size",
+    ("red", "blue"),
+    (("Small", (5, 2)), ("Large", (4, 1))),
+)
+
+
+def section_of(**charts) -> str:
+    html = page(analytics(**charts))
+    return part(html, 'id="app-0-analytics"', "<script>")
+
+
+class ChartsTest(unittest.TestCase):
+    def test_a_chart_left_out_of_the_config_leaves_no_card(self):
+        html = section_of()
+        self.assertEqual(html.count('<section class="card">'), 2)
+
+    def test_a_funnel_shows_each_step_and_who_stops_between_them(self):
+        html = section_of(funnels=(FUNNEL,))
+        self.assertIn("Getting going", html)
+        self.assertIn("Where do they stop?", html)
+        self.assertIn(">1,200<", html)
+        self.assertIn("width:65%", html)
+        self.assertEqual(html.count("stop here"), 1)
+        self.assertIn("35% stop here", html)
+        self.assertNotIn("Existing users count as new", html)
+
+    def test_a_funnel_from_new_users_says_so_while_existing_ones_update(self):
+        flagged = Funnel("t", "w", "q", FUNNEL.steps, includes_updates=True)
+        self.assertIn("Existing users count as new", section_of(funnels=(flagged,)))
+
+    def test_a_funnel_with_nobody_says_so_instead_of_bars(self):
+        nobody = Funnel("t", "w", "q", (FunnelStep("Opened", 0, 0, None),))
+        html = section_of(funnels=(nobody,))
+        self.assertIn("Nobody took the first step", html)
+        self.assertNotIn('class="hbars"', html)
+
+    def test_features_are_judged_by_their_change(self):
+        items = (
+            Share("Saved", 46.4, 2),
+            Share("Shared", 0.3, -1),
+            Share("Printed", 0, 0),
+            Share("Copied", 8, None),
+        )
+        html = section_of(features=Shares("What people use", items))
+        self.assertIn(">46%<", html)
+        self.assertIn(">&lt;1%<", html)
+        self.assertIn(">0%<", html)
+        self.assertIn('<span class="d better">', html)
+        self.assertIn('<span class="d worse">', html)
+        self.assertEqual(html.count(" pts<"), 3)
+
+    def test_screens_are_not_judged_and_the_longest_fills_its_track(self):
+        items = (Share("List", 40, 2), Share("Help", 10, -2))
+        html = section_of(screens=Shares("Where the time goes", items))
+        self.assertIn("width:100.0%", html)
+        self.assertIn("width:25.0%", html)
+        self.assertNotIn("d better", html)
+        self.assertNotIn("d worse", html)
+        self.assertIn("Shares are of time on known screens.", html)
+
+    def test_screens_with_no_time_say_so(self):
+        html = section_of(screens=Shares("Where the time goes", ()))
+        self.assertIn("No time on a known screen", html)
+
+    def test_search_misses_are_lines_with_gaps_and_a_dot_on_lone_points(self):
+        config = chart(
+            page(analytics(searches=MISSES)),
+            "Share of searches with no result, per kind of user",
+        )
+        one, more = config["data"]["datasets"]
+        self.assertEqual(one["data"], [40.0, None, 36.0, None])
+        self.assertEqual(one["pointRadius"], [3.5, 0, 3.5, 0])
+        self.assertEqual(more["pointRadius"], [0, 0, 0, 0])
+
+    def test_search_misses_without_searches_say_so(self):
+        empty = SearchMisses("t", "q", MISSES.starts, (("a", (None,) * 4),))
+        self.assertIn("Nobody searched", section_of(searches=empty))
+
+    def test_choices_are_stacked_bars_naming_every_category(self):
+        config = chart(page(analytics(choices=CHOICES)), "Counts per category, stacked")
+        self.assertEqual(config["data"]["labels"], ["red", "blue"])
+        self.assertEqual(
+            [each["data"] for each in config["data"]["datasets"]], [[5, 2], [4, 1]]
+        )
+        self.assertFalse(config["options"]["scales"]["x"]["ticks"]["autoSkip"])
+
+    def test_choices_with_nothing_say_so(self):
+        empty = Choices("t", "w", "q", (), ())
+        self.assertIn("None in these 12 weeks", section_of(choices=empty))
 
 
 class AppWithoutAnalyticsTest(unittest.TestCase):

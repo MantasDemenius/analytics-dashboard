@@ -19,9 +19,65 @@ feedback_collection = "feedback"
 # The app's read only service account key.
 service_account_key = "config/apps/myapp-service-account.json"
 
-# Optional, the app's Google Analytics property ID. Without it the report has no Analytics section.
-analytics_property = "123456789"
+# Optional. Without this table the report has no Analytics section. Every chart below is optional
+# too: leave its table out and the chart is left out.
+[analytics]
+
+# The app's Google Analytics property ID.
+property = "123456789"
 
 # Optional, the day the first version with Analytics came out. For a while after it the report says
 # that new users include existing ones who updated.
-analytics_since = 2026-01-15
+since = 2026-01-15
+
+# A funnel over the last 4 weeks; repeat the table for more. Each step is an event or a screen.
+# from_new_users says the funnel starts from new users, so it gets the note about updated ones.
+[[analytics.funnels]]
+title = "First steps"
+who = "new users"
+question = "Where do new users stop?"
+from_new_users = true
+steps = [
+    { label = "Opened the app", event = "first_open" },
+    { label = "Looked at the list", screen = "list" },
+    { label = "Saved an item", event = "item_saved" },
+]
+
+# The percent of active users who sent each event.
+[analytics.features]
+title = "What people use"
+items = [
+    { label = "Saved an item", event = "item_saved" },
+    { label = "Shared an item", event = "item_shared" },
+]
+
+# Each label's share of the time on known screens; screens not named here count as Other.
+[analytics.screens]
+title = "Where the time goes"
+items = [
+    { label = "List", screens = ["list"] },
+    { label = "Help", screens = ["help", "help_topic"] },
+]
+
+# The percent of searches that found nothing. results_parameter is the search event's parameter
+# holding the result count, count_property the user property holding a count of what the user added, 1 meaning nothing.
+# Both must be registered as custom dimensions in Analytics.
+[analytics.searches]
+title = "Searches that find nothing"
+question = "Do people think things are missing?"
+event = "search"
+results_parameter = "results"
+count_property = "own_count"
+one_label = "Never added any"
+more_label = "Added their own"
+
+# How often an event was sent over the last 12 weeks, by one of its parameters and stacked by
+# another. labels renames parameter values.
+[analytics.choices]
+title = "What they make"
+what = "lists created"
+question = "Colours, split by size"
+event = "list_created"
+by = "colour"
+split = "size"
+labels = { s = "Small", l = "Large" }
