@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
+from datetime import date
 from pathlib import Path
 
 from google.api_core.exceptions import GoogleAPIError
@@ -20,6 +21,8 @@ from google.oauth2.credentials import Credentials
 from google_login import CLIENT_FILE, SIGN_INS
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
+
+from weekly_report.sources import analytics_export
 
 APPS_DIR = Path("config/apps")
 REPORT_CONFIG = Path("config/report.toml")
@@ -115,6 +118,26 @@ def app_checks(config: dict) -> dict[str, Callable[[], str]]:
         users = [row["metricValues"][0]["value"] for row in report.get("rows", [])]
         return f"{users[0] if users else 0} active users in the last 7 days"
 
+    def bigquery_export() -> str:
+        client = build("bigquery", "v2", credentials=credentials)
+        export = config["analytics"]["export"]
+        body = {
+            "query": "SELECT 1",
+            "useLegacySql": False,
+            "location": export["location"],
+            "dryRun": True,
+        }
+        client.jobs().query(projectId=export["project"], body=body).execute()
+        days = analytics_export.table_days(client, export["project"], export["dataset"])
+        if days is None:
+            name = analytics_export.no_dataset(
+                f"{export['project']}.{export['dataset']}",
+                config["analytics"].get("since"),
+                date.today(),
+            )
+            return f"no dataset {name} yet"
+        return f"tables up to {days[-1]}" if days else "no tables yet"
+
     checks = {
         "Crashlytics": crashlytics,
         "Firestore feedback": firestore_feedback,
@@ -124,6 +147,8 @@ def app_checks(config: dict) -> dict[str, Callable[[], str]]:
     }
     if "analytics" in config:
         checks["Google Analytics"] = google_analytics
+    if "export" in config.get("analytics", {}):
+        checks["BigQuery export"] = bigquery_export
     return checks
 
 

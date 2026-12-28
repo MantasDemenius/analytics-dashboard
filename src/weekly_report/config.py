@@ -1,5 +1,6 @@
 """Reads `config/apps/*.toml` (one per app) and `config/report.toml`; `config.example/` shows every key."""
 
+import re
 import tomllib
 from collections.abc import Iterable
 from dataclasses import MISSING, dataclass, field, fields
@@ -89,6 +90,36 @@ class ChoicesConfig:
 
 
 @dataclass(frozen=True)
+class ExportConfig:
+    """Where the property's daily BigQuery export lands."""
+
+    project: str
+    dataset: str
+    location: str
+
+
+@dataclass(frozen=True)
+class ConditionConfig:
+    parameter: str
+    value: str
+
+
+@dataclass(frozen=True)
+class PathStepConfig:
+    """One thing a new user can do, told by an event or a screen. `name` is what the flow calls
+    it, and steps sharing a name are one there; `done` words it as the last thing somebody did.
+    `when` narrows it to events carrying a parameter value, and `count` names the parameter
+    holding how many things the event was about."""
+
+    name: str
+    done: str
+    events: tuple[str, ...] = ()
+    screens: tuple[str, ...] = ()
+    when: ConditionConfig | None = None
+    count: str | None = None
+
+
+@dataclass(frozen=True)
 class AnalyticsConfig:
     """The app's Analytics property and its charts; a chart without config is left out."""
 
@@ -99,6 +130,8 @@ class AnalyticsConfig:
     screens: ScreensConfig | None = None
     searches: SearchesConfig | None = None
     choices: ChoicesConfig | None = None
+    export: ExportConfig | None = None
+    steps: tuple[PathStepConfig, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -278,6 +311,54 @@ def _choices(entry: Entry) -> ChoicesConfig:
     )
 
 
+EXPORT_NAMES = {
+    "project": r"[a-z][a-z0-9-]{4,28}[a-z0-9]",
+    "dataset": r"[A-Za-z0-9_]+",
+    "location": r"[A-Za-z0-9-]+",
+}
+
+
+def _export(entry: Entry) -> ExportConfig:
+    found = entry.texts(*EXPORT_NAMES)
+    for name, pattern in EXPORT_NAMES.items():
+        if not re.fullmatch(pattern, found[name]):
+            raise entry.error(name, f"written as {pattern}")
+    return ExportConfig(**found)
+
+
+def _path_step(entry: Entry) -> PathStepConfig:
+    sources = {
+        name: entry.strings(name)
+        for name in ("events", "screens")
+        if name in entry.values
+    }
+    if not sources:
+        raise ConfigError(f"{entry.path}: {entry.key} needs events or screens")
+    when = entry.table("when", ConditionConfig)
+    return PathStepConfig(
+        when=ConditionConfig(**when.texts("parameter", "value")) if when else None,
+        count=entry.text("count") if "count" in entry.values else None,
+        **sources,
+        **entry.texts("name", "done"),
+    )
+
+
+def _path(entry: Entry) -> tuple[PathStepConfig, ...]:
+    steps = tuple(_path_step(each) for each in entry.entries("steps", PathStepConfig))
+    entry.unique("steps", (step.done for step in steps))
+    entry.unique(
+        "steps",
+        (
+            f"{kind} {source}"
+            + (f" when {step.when.parameter} is {step.when.value}" if step.when else "")
+            for step in steps
+            for kind, sources in (("event", step.events), ("screen", step.screens))
+            for source in sources
+        ),
+    )
+    return steps
+
+
 def _analytics(value: object, path: Path) -> AnalyticsConfig:
     entry = Entry.of(path, "analytics", value, AnalyticsConfig)
     since = entry.values.get("since")
@@ -298,6 +379,12 @@ def _analytics(value: object, path: Path) -> AnalyticsConfig:
         )
         if (table := entry.table(name, kind))
     }
+    export = entry.table("export", ExportConfig)
+    if export or "steps" in entry.values:
+        missing = [name for name in ("export", "steps") if name not in entry.values]
+        if missing:
+            raise ConfigError(f"{path}: analytics is missing {missing[0]}")
+        charts |= {"export": _export(export), "steps": _path(entry)}
     return AnalyticsConfig(
         entry.text("property"),
         since,

@@ -7,10 +7,13 @@ from weekly_report.config import (
     AnalyticsConfig,
     AppConfig,
     ChoicesConfig,
+    ConditionConfig,
     ConfigError,
+    ExportConfig,
     FeatureConfig,
     FeaturesConfig,
     FunnelConfig,
+    PathStepConfig,
     ReportConfig,
     ScreenGroupConfig,
     ScreensConfig,
@@ -21,6 +24,19 @@ from weekly_report.config import (
 )
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example"
+EXAMPLE_PATH = (
+    PathStepConfig("Find a route", "Looked for a route", events=("route_search",)),
+    PathStepConfig(
+        "Find a route",
+        "Found no route",
+        events=("route_search",),
+        when=ConditionConfig("matches", "0"),
+    ),
+    PathStepConfig(
+        "Share a route", "Shared a route", events=("route_shared",), count="routes"
+    ),
+    PathStepConfig("Plan a week", "Looked at plans", screens=("plans", "plan_week")),
+)
 EXAMPLE_ANALYTICS = AnalyticsConfig(
     property="123456789",
     since=date(2026, 1, 15),
@@ -71,6 +87,8 @@ EXAMPLE_ANALYTICS = AnalyticsConfig(
         split_values=("road", "trail"),
         labels={"road": "Road", "trail": "Trail"},
     ),
+    export=ExportConfig("myapp-12345", "analytics_123456789", "US"),
+    steps=EXAMPLE_PATH,
 )
 
 
@@ -83,6 +101,16 @@ CHOICE = (
     '[analytics.choices]\ntitle = "t"\nwhat = "w"\nquestion = "q"\n'
     'event = "e"\nby = "b"\nsplit = "s"\n'
 )
+
+
+EXPORT = (
+    '[analytics.export]\nproject = "myapp-12345"\ndataset = "analytics_1"\n'
+    'location = "US"\n'
+)
+
+
+def path_step(done: str = "Did it", rest: str = 'events = ["e"]') -> str:
+    return f'[[analytics.steps]]\nname = "n"\ndone = "{done}"\n{rest}\n'
 
 
 class ExampleConfigTest(unittest.TestCase):
@@ -216,6 +244,53 @@ class LoadAppsTest(unittest.TestCase):
             load_apps(self.apps)
         self.assertIn("analytics_property", str(raised.exception))
         self.assertIn("first.toml", str(raised.exception))
+
+    def test_one_event_may_tell_two_steps_apart_by_its_condition(self):
+        found = self.load_analytics(
+            '[analytics]\nproperty = "1"\n'
+            + EXPORT
+            + path_step()
+            + path_step(
+                "Missed", 'events = ["e"]\nwhen = {parameter = "p", value = "0"}'
+            )
+        )
+        self.assertEqual(
+            found.steps,
+            (
+                PathStepConfig("n", "Did it", events=("e",)),
+                PathStepConfig(
+                    "n", "Missed", events=("e",), when=ConditionConfig("p", "0")
+                ),
+            ),
+        )
+        self.assertEqual(found.export, ExportConfig("myapp-12345", "analytics_1", "US"))
+
+    def test_a_bad_export_or_step_is_refused_by_name(self):
+        condition = 'events = ["e"]\nwhen = {parameter = "p", value = "0"}'
+        cases = {
+            path_step(): "missing export",
+            EXPORT: "missing steps",
+            EXPORT.replace("myapp-12345", "my`app") + path_step(): "export.project",
+            EXPORT.replace("analytics_1", "a.b") + path_step(): "export.dataset",
+            EXPORT.replace('"US"', '"U S"') + path_step(): "export.location",
+            EXPORT.replace('location = "US"\n', "") + path_step(): "location",
+            EXPORT + path_step(rest=""): "events or screens",
+            EXPORT + path_step(rest="events = []"): "steps[0].events",
+            EXPORT + path_step(rest='events = ["e"]\ncolour = 1'): "colour",
+            EXPORT + path_step(rest='events = ["e"]\ncount = 1'): "count",
+            EXPORT + path_step(rest='events = ["e"]\nwhen = {parameter = "p"}'): (
+                "missing value"
+            ),
+            EXPORT + path_step("a") + path_step("b"): "event e twice",
+            EXPORT + path_step("a", condition) + path_step("b", condition): (
+                "event e when p is 0 twice"
+            ),
+            EXPORT + path_step(rest='screens = ["s", "s"]'): "screen s twice",
+            EXPORT + path_step() + path_step(rest='events = ["f"]'): "Did it twice",
+        }
+        for text, named in cases.items():
+            with self.subTest(named):
+                self.assertIn(named, self.refused(text))
 
     def test_a_bad_chart_entry_names_the_file_and_the_key(self):
         funnel = '[[analytics.funnels]]\ntitle = "t"\nwho = "w"\nquestion = "q"\n'

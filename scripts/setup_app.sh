@@ -351,6 +351,7 @@ elif confirm "Does a released version of this app send Google Analytics events?"
   write_env ANALYTICS_SINCE "$ANALYTICS_SINCE"
   printf '\n[analytics]\nproperty = "%s"\nsince = %s\n' "$ANALYTICS_PROPERTY" "$ANALYTICS_SINCE" >> "$APP_CONFIG"
   note "For funnels and the other charts, add their tables as config.example/apps/myapp.toml shows."
+  note "The new user charts read the property's BigQuery export: switch it on in Analytics under BigQuery links, enable the BigQuery API, give $SERVICE_ACCOUNT_EMAIL the roles BigQuery Job User on the project and BigQuery Data Viewer on the dataset, then add [analytics.export] and the steps."
 else
   note "The report leaves the Analytics section out for this app."
 fi

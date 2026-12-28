@@ -38,6 +38,7 @@ from weekly_report.model import (
     Unavailable,
 )
 from weekly_report.periods import TREND_PERIODS, Coverage, Period
+from weekly_report.sources import analytics_export
 from weekly_report.sources.shared import attempt, reached, service_account_credentials
 
 SOURCE = "Google Analytics"
@@ -626,6 +627,31 @@ def section(
     if app.analytics is None:
         return None
     funnels = cache(partial(funnel_reader, app))
-    return analytics(
+    found = analytics(
         reader(app), today, period, app.analytics, lambda body: funnels()(body)
     )
+    read_export = partial(analytics_export.reader, app)
+    return with_export(found, app.analytics, read_export, today)
+
+
+def with_export[T](
+    found: T,
+    config: AnalyticsConfig,
+    read_export: Callable[[], analytics_export.ExportReader],
+    today: date,
+) -> T:
+    """`found` with the charts from the BigQuery export, for an app whose config names one."""
+    if config.export is None or not isinstance(found, Analytics):
+        return found
+    flow = chart(
+        "new users' first session",
+        lambda: analytics_export.flow(
+            read_export(),
+            config.export,
+            config.steps,
+            found.coverage.covered.end,
+            today,
+            config.since,
+        ),
+    )
+    return replace(found, new_user_flow=flow)

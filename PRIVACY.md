@@ -13,7 +13,9 @@ The author signs in twice, once for each permission, possibly with different Goo
 
 With its own read only service account it also reads the author's own Google Play Console
 reports, Firebase Crashlytics data, Firestore feedback and Google Analytics numbers for the author's
-apps.
+apps. For new user charts it queries the daily Google Analytics export in the author's own BigQuery.
+The query returns one row per new user with the day, the days until they came back, the first
+session's length and the steps taken in it. It returns no user ID, device, country or time of day.
 
 ## What it does with the data
 

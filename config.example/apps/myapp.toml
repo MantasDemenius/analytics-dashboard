@@ -85,3 +85,39 @@ by = "activity"
 split = "ground"
 split_values = ["road", "trail"]
 labels = { road = "Road", trail = "Trail" }
+
+# Optional, together with the steps below: two charts of what new users do, read from the
+# property's daily BigQuery export. The export is switched on in Analytics' admin, and the
+# service account needs BigQuery Job User on the project and BigQuery Data Viewer on the
+# dataset, with the BigQuery API enabled. location is the dataset's, such as EU or US.
+[analytics.export]
+project = "myapp-12345"
+dataset = "analytics_123456789"
+location = "US"
+
+# One table per thing a new user can do. name is what the first session chart calls it, and
+# tables sharing a name are one step there. done words it as the last thing somebody did and is
+# used once. It is told by any of events or screens; what matches no table is left out. when
+# keeps only events carrying that parameter value, and wins over a table without it. count
+# names the event's parameter holding a number of things.
+[[analytics.steps]]
+name = "Find a route"
+done = "Looked for a route"
+events = ["route_search"]
+
+[[analytics.steps]]
+name = "Find a route"
+done = "Found no route"
+events = ["route_search"]
+when = { parameter = "matches", value = "0" }
+
+[[analytics.steps]]
+name = "Share a route"
+done = "Shared a route"
+events = ["route_shared"]
+count = "routes"
+
+[[analytics.steps]]
+name = "Plan a week"
+done = "Looked at plans"
+screens = ["plans", "plan_week"]

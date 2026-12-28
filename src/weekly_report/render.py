@@ -30,6 +30,7 @@ from weekly_report.formatting import (
     NOT_AVAILABLE,
     before,
     count,
+    long_day,
     period_of,
     periods_of,
     rate,
@@ -61,7 +62,9 @@ from weekly_report.headlines import (
 )
 from weekly_report.model import (
     ANR_THRESHOLD,
+    BACK_DAYS,
     CRASH_THRESHOLD,
+    DRAWN_STEPS,
     AdMob,
     Failure,
     Report,
@@ -69,6 +72,12 @@ from weekly_report.model import (
     Vitals,
 )
 from weekly_report.periods import TREND_PERIODS
+from weekly_report.sankey import diagram
+from weekly_report.sources.analytics_export import (
+    FIRST_SESSION_DAYS,
+    LAST_STEPS_FROM,
+    LAST_STEPS_TO,
+)
 
 VITAL_BARS = (
     ("Crash rate", PLAY_CRASH_RATE, CRASH_THRESHOLD),
@@ -76,6 +85,13 @@ VITAL_BARS = (
 )
 SCALE_PAST_THRESHOLD = 1.5
 SCALE_PAST_VALUE = 1.1
+GLOBALS = {
+    "sankey": diagram,
+    "first_session_days": FIRST_SESSION_DAYS,
+    "last_steps_days": LAST_STEPS_FROM - LAST_STEPS_TO + 1,
+    "back_days": BACK_DAYS,
+    "drawn_steps": DRAWN_STEPS,
+}
 
 
 @dataclass(frozen=True)
@@ -178,6 +194,7 @@ def render(
         "periods_of": periods_of,
         "whole_percent": whole_percent,
         "short_day": short_day,
+        "long_day": long_day,
         "initials": initials,
     }
     environment.tests |= {
@@ -185,6 +202,7 @@ def render(
         "unavailable": lambda section: isinstance(section, Unavailable),
         "missing": lambda shown: isinstance(shown, Missing),
     }
+    environment.globals |= GLOBALS
     environment.globals |= {
         "not_available": NOT_AVAILABLE,
         "trend_periods": TREND_PERIODS,

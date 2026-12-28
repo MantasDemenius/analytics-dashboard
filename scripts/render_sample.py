@@ -20,11 +20,14 @@ Analytics is built from made-up API shaped rows through the real source: a settl
 whose existing users are still updating to its first version with Analytics, too new for the later
 retention days and with data ending inside the range, an app with only some of the charts
 and one chart that failed, a funnel nobody entered and a feature nobody used, and an app with no Analytics.
+The export charts are built from made-up rows through the real source: a settled app, one whose
+export reaches only part of the way and nobody's 14 days are over, and one with no data yet.
 
 Run: uv run python scripts/render_sample.py
 """
 
 import math
+import random
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -33,9 +36,11 @@ from weekly_report import pdf
 from weekly_report.config import (
     AnalyticsConfig,
     ChoicesConfig,
+    ExportConfig,
     FeatureConfig,
     FeaturesConfig,
     FunnelConfig,
+    PathStepConfig,
     ScreenGroupConfig,
     ScreensConfig,
     SearchesConfig,
@@ -55,6 +60,7 @@ from weekly_report.model import (
     Label,
     Listing,
     Metric,
+    NewUserFlow,
     Point,
     Report,
     ReportKind,
@@ -67,7 +73,7 @@ from weekly_report.model import (
 )
 from weekly_report.periods import TREND_PERIODS, Coverage, Period
 from weekly_report.render import render, write
-from weekly_report.sources import admob, analytics
+from weekly_report.sources import admob, analytics, analytics_export
 from weekly_report.sources.crashlytics import sorted_issues
 
 OUT_DIR = Path("out/sample")
@@ -674,6 +680,69 @@ FUNNEL_USERS = {
 }
 
 
+EXAMPLE_PATH = tuple(
+    PathStepConfig(name, done, events=(f"event_{index}",))
+    for index, (name, done) in enumerate(
+        (
+            ("Save a run", "Saved a run"),
+            ("Find a route", "Looked for a route"),
+            ("Find a route", "Found no route"),
+            ("Plan a week", "Planned a week"),
+            ("Look at the map", "Looked at the map"),
+            ("Settings and watch", "Settings or watch"),
+            ("Read the tips", "Read the tips"),
+            ("Share a route", "Shared a route"),
+        )
+    )
+)
+START_WEIGHTS = (40, 8, 6, 4, 24, 9, 5, 2)
+NEXT_WEIGHTS = (14, 18, 10, 22, 8, 8, 4, 10)
+
+
+def export_flow(first_table: date | None, a_day: int) -> NewUserFlow:
+    """Made-up new users, `a_day` of them, from `first_table` to two days before today."""
+    draw = random.Random(7)
+    last = ANALYTICS_TODAY - timedelta(days=2)
+    tables = Period(first_table, last).days() if first_table else []
+
+    def cell(value):
+        return {"v": value}
+
+    def steps() -> list:
+        if draw.random() < 0.13:
+            return []
+        kinds = draw.choices(range(len(EXAMPLE_PATH)), START_WEIGHTS)
+        while draw.random() < 0.72 and len(kinds) < 9:
+            kinds += draw.choices(range(len(EXAMPLE_PATH)), NEXT_WEIGHTS)
+        return [cell({"f": [cell(str(kind)), cell(None)]}) for kind in kinds]
+
+    rows = [
+        {
+            "f": [
+                cell(f"{day:%Y%m%d}"),
+                cell(str(draw.randrange(1, 14)) if draw.random() < 0.2 else None),
+                cell("240"),
+                cell(steps()),
+            ]
+        }
+        for day in tables
+        for _ in range(a_day)
+    ]
+
+    def queried(body: dict) -> list[dict]:
+        first = body["queryParameters"][0]["parameterValue"]["value"]
+        return [row for row in rows if row["f"][0]["v"] >= first]
+
+    return analytics_export.flow(
+        analytics_export.ExportReader(lambda: tables, queried),
+        ExportConfig("myapp-12345", "analytics_123456789", "US"),
+        EXAMPLE_PATH,
+        ANALYTICS_WEEK.end,
+        ANALYTICS_TODAY,
+        None,
+    )
+
+
 def analytics_section(
     users: int,
     new: int,
@@ -831,7 +900,10 @@ def sample() -> Report:
                 crashlytics_section(98.2, 97.4, EXAMPLE_ISSUES),
                 feedback_section(EXAMPLE_FEEDBACK, (5, 5, 2, 7), unhandled=6),
                 admob_section(SAMPLE_UNITS[:4], "EUR"),
-                analytics_section(480, 5),
+                replace(
+                    analytics_section(480, 5),
+                    new_user_flow=export_flow(date(2026, 8, 1), 5),
+                ),
             ),
             AppReport(
                 "Second App",
@@ -867,12 +939,18 @@ def sample() -> Report:
                     grows=-0.003,
                     monthly_base=95000,
                 ),
-                analytics_section(
-                    60,
-                    6,
-                    since=date(2026, 10, 19),
-                    today=date(2026, 10, 31),
-                    funnel_users={"First run": (23, 9, 4), "Following a plan": (31,)},
+                replace(
+                    analytics_section(
+                        60,
+                        6,
+                        since=date(2026, 10, 19),
+                        today=date(2026, 10, 31),
+                        funnel_users={
+                            "First run": (23, 9, 4),
+                            "Following a plan": (31,),
+                        },
+                    ),
+                    new_user_flow=export_flow(date(2026, 10, 19), 6),
                 ),
             ),
             AppReport(
@@ -904,6 +982,7 @@ def sample() -> Report:
                         },
                         funnel_users={},
                     ),
+                    new_user_flow=export_flow(None, 0),
                     choices=Failure(
                         "Google Analytics, How they train",
                         "400 customEvent:activity is not a valid dimension",
