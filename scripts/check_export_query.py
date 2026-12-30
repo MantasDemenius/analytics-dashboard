@@ -75,6 +75,9 @@ def event(
     return name, day, minute, bundle, params
 
 
+EMULATOR = "an emulator is nobody"
+
+
 def edge_cases() -> dict[str, tuple[list[tuple], NewUser | None]]:
     """Each case's events and the row they should give, no two rows alike."""
 
@@ -93,6 +96,7 @@ def edge_cases() -> dict[str, tuple[list[tuple], NewUser | None]]:
             opened(1, event("saved", 1, 2), updated_with_analytics=1),
             None,
         ),
+        EMULATOR: (opened(1, event("saved", 1, 6)), None),
         "29 minutes are one session": (
             opened(1, event("session_start", 1), event("saved", 1, 29)),
             row(1, None, 29 * 60, Step(SAVE)),
@@ -181,7 +185,8 @@ def literal_events(cases: dict) -> str:
     """The cases' events as a subquery shaped like a day table, with `table_day` for the table
     suffix, a name BigQuery does not reserve."""
     selects = []
-    for user, (events, _) in enumerate(cases.values()):
+    for user, (case, (events, _)) in enumerate(cases.items()):
+        model = "sdk_gphone64_x86_64" if case == EMULATOR else "Phone 1"
         for name, day, minute, bundle, params in events:
             table = EDGE_FIRST + timedelta(days=day - 1)
             at = ((day - 1) * 24 * 60 + minute) * 60 * 1_000_000
@@ -198,6 +203,7 @@ def literal_events(cases: dict) -> str:
             )
             selects.append(
                 f"SELECT 'user{user}' AS user_pseudo_id, {name!r} AS event_name, "
+                f"STRUCT({model!r} AS mobile_os_hardware_model) AS device, "
                 f"{at} AS event_timestamp, {bundle} AS event_bundle_sequence_id, "
                 f"'{table:%Y%m%d}' AS table_day, {kind}[{values}] AS event_params"
             )

@@ -40,7 +40,12 @@ from weekly_report.model import (
 )
 from weekly_report.periods import TREND_PERIODS, Coverage, Period
 from weekly_report.sources import analytics_export
-from weekly_report.sources.shared import attempt, reached, service_account_credentials
+from weekly_report.sources.shared import (
+    EMULATOR_MODEL,
+    attempt,
+    reached,
+    service_account_credentials,
+)
 
 SOURCE = "Google Analytics"
 SCOPE = "https://www.googleapis.com/auth/analytics.readonly"
@@ -114,6 +119,30 @@ def funnel_body(config: FunnelConfig, period: Period) -> dict:
             ]
         },
     }
+
+
+def real_users(body: dict, stream: str | None) -> dict:
+    """`body`, a report or a funnel, counting only `stream`, when given, and no emulators."""
+    keep = [
+        {
+            "notExpression": {
+                "filter": {
+                    "fieldName": "deviceModel",
+                    "stringFilter": {
+                        "matchType": "BEGINS_WITH",
+                        "value": EMULATOR_MODEL,
+                    },
+                }
+            }
+        }
+    ]
+    if stream:
+        keep.append(
+            {"filter": {"fieldName": "streamId", "stringFilter": {"value": stream}}}
+        )
+    if "dimensionFilter" in body:
+        keep.append(body["dimensionFilter"])
+    return body | {"dimensionFilter": {"andGroup": {"expressions": keep}}}
 
 
 def row_values(row: dict) -> tuple[list[str], list[float]]:
@@ -598,7 +627,8 @@ def reader(app: AppConfig) -> RowReader:
     name = f"properties/{app.analytics.property}"
 
     def read(body: dict) -> list[dict]:
-        return properties.runReport(property=name, body=body).execute().get("rows", [])
+        asked = real_users(body, app.analytics.stream)
+        return properties.runReport(property=name, body=asked).execute().get("rows", [])
 
     return read
 
@@ -614,8 +644,9 @@ def funnel_reader(app: AppConfig) -> RowReader:
     name = f"properties/{app.analytics.property}"
 
     def read(body: dict) -> list[dict]:
+        asked = real_users(body, app.analytics.stream)
         return funnel_rows(
-            properties.runFunnelReport(property=name, body=body).execute()
+            properties.runFunnelReport(property=name, body=asked).execute()
         )
 
     return read

@@ -30,6 +30,10 @@ property = "123456789"
 # that new users include existing ones who updated.
 since = 2026-01-15
 
+# Optional, the ID of the app's data stream, from Analytics' Admin, Data streams. Without it a debug
+# app sharing the property is counted too. Emulators are never counted.
+stream = "1234567890"
+
 # A funnel over the last 4 weeks; repeat the table for more. Each step is an event or a screen.
 # from_new_users says the funnel starts from new users, so it gets the note about updated ones.
 [[analytics.funnels]]
