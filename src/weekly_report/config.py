@@ -128,10 +128,12 @@ class PathStepConfig:
 
 @dataclass(frozen=True)
 class AnalyticsConfig:
-    """The app's Analytics property and its charts; a chart without config is left out."""
+    """The app's Analytics property and its charts; a chart without config is left out.
+    `stream` is the ID of the one data stream to count, or None to count them all."""
 
     property: str
     since: date | None = None
+    stream: str | None = None
     funnels: tuple[FunnelConfig, ...] = ()
     features: FeaturesConfig | None = None
     screens: ScreensConfig | None = None
@@ -434,6 +436,7 @@ def _analytics(value: object, path: Path) -> AnalyticsConfig:
     return AnalyticsConfig(
         entry.text("property"),
         since,
+        entry.text("stream") if "stream" in entry.values else None,
         tuple(_funnel(each) for each in funnels),
         **charts,
     )

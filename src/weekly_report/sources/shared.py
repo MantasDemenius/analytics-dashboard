@@ -11,6 +11,7 @@ from weekly_report.model import Failure, Unavailable
 from weekly_report.periods import Coverage, Period, week_ending_by
 
 CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
+EMULATOR_MODEL = "sdk_"
 
 log = logging.getLogger("weekly_report")
 

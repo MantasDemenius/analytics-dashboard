@@ -32,7 +32,7 @@ from weekly_report.model import (
     Step,
 )
 from weekly_report.periods import Period
-from weekly_report.sources.shared import service_account_credentials
+from weekly_report.sources.shared import EMULATOR_MODEL, service_account_credentials
 
 SCOPE = "https://www.googleapis.com/auth/cloud-platform.read-only"
 FIRST_SESSION_DAYS = 28
@@ -79,6 +79,7 @@ WITH events AS (
   WHERE _TABLE_SUFFIX BETWEEN @first_table AND @last_table
     AND REGEXP_CONTAINS(_TABLE_SUFFIX, r'^[0-9]+$')
     AND user_pseudo_id IS NOT NULL
+    AND NOT STARTS_WITH(IFNULL(device.mobile_os_hardware_model, ''), @emulator)
     AND MOD(FARM_FINGERPRINT(user_pseudo_id), @one_in) = 0
     AND event_name NOT IN UNNEST(@background)
 ),
@@ -289,6 +290,7 @@ def query_body(
             scalar("back_to", "STRING", f"{returns_to or last:%Y%m%d}"),
             scalar("gap", "INT64", SESSION_GAP_MINUTES * 60 * 1_000_000),
             scalar("one_in", "INT64", one_in),
+            scalar("emulator", "STRING", EMULATOR_MODEL),
             strings("background", BACKGROUND_EVENTS),
             strings("update_flags", UPDATE_FLAGS),
             rules_parameter(steps),

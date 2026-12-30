@@ -47,6 +47,7 @@ EXAMPLE_PATH = (
 EXAMPLE_ANALYTICS = AnalyticsConfig(
     property="123456789",
     since=date(2026, 1, 15),
+    stream="1234567890",
     funnels=(
         FunnelConfig(
             "First run",
@@ -200,6 +201,9 @@ class LoadAppsTest(unittest.TestCase):
             self.load_analytics('[analytics]\nproperty = "1"\n'),
             AnalyticsConfig("1"),
         )
+
+    def test_a_stream_without_quotes_is_refused(self):
+        self.assertIn("analytics.stream", self.refused("stream = 1234567890\n"))
 
     def refused(self, text: str) -> str:
         with self.assertRaises(ConfigError) as raised:

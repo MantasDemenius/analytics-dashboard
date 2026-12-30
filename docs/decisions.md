@@ -362,6 +362,12 @@ Built 2026-12-28 (`sources/analytics.py`), checked with real calls to the GA4 Da
   names, parameters and user property; a chart without one is left out, and an incomplete one is a
   config error naming the file and the key. So is an unknown top level key, and a screen, feature
   event or label used twice within a chart, which would count twice or look like one.
+- **Only real users of the released app count** (the author, 2026-12-30). Every report and funnel leaves
+  out emulators, told by a `deviceModel` starting with `sdk_`, and, when `stream` is configured, every other data
+  stream of the property, such as a debug app's. The filter is added in the two readers, so no chart can
+  forget it. On the first app's data it took out about a fifth of the events. The export query
+  leaves out emulators too, by `device.mobile_os_hardware_model`, the only model column of the export that
+  names them. Google's own test phones look like real ones and still count.
 - **A failing chart costs only its own card.** The card shows the error, the problems box names the
   chart, it is logged and the run exits non-zero. The users and retention reports failing still fail
   the whole section.

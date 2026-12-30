@@ -1,6 +1,8 @@
+import copy
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from weekly_report.config import AnalyticsConfig, AppConfig
 from weekly_report.model import Analytics, Point, Retention, Unavailable
@@ -93,6 +95,65 @@ class ReportBodyTest(unittest.TestCase):
     def test_asks_for_more_rows_than_the_default_ten_thousand(self):
         body = analytics.report_body([], [], {"days": WEEK})
         self.assertEqual(body["limit"], "250000")
+
+
+NO_EMULATORS = {
+    "notExpression": {
+        "filter": {
+            "fieldName": "deviceModel",
+            "stringFilter": {"matchType": "BEGINS_WITH", "value": "sdk_"},
+        }
+    }
+}
+ONE_STREAM = {"filter": {"fieldName": "streamId", "stringFilter": {"value": "42"}}}
+
+
+class RealUsersTest(unittest.TestCase):
+    def kept(self, body: dict, stream: str | None) -> list[dict]:
+        found = analytics.real_users(body, stream)["dimensionFilter"]
+        return found["andGroup"]["expressions"]
+
+    def test_leaves_out_emulators_and_other_streams(self):
+        body = analytics.report_body(["date"], ["activeUsers"], {"days": WEEK})
+        self.assertEqual(self.kept(body, "42"), [NO_EMULATORS, ONE_STREAM])
+
+    def test_counts_every_stream_when_none_is_configured(self):
+        body = analytics.report_body(["date"], ["activeUsers"], {"days": WEEK})
+        self.assertEqual(self.kept(body, None), [NO_EMULATORS])
+
+    def test_keeps_the_events_a_report_asks_for_and_the_rest_of_it(self):
+        body = analytics.report_body([], [], {"days": WEEK}, ["run_finished"])
+        before = copy.deepcopy(body)
+        found = analytics.real_users(body, "42")
+        self.assertEqual(
+            self.kept(body, "42"), [NO_EMULATORS, ONE_STREAM, body["dimensionFilter"]]
+        )
+        self.assertEqual(
+            found | {"dimensionFilter": None}, body | {"dimensionFilter": None}
+        )
+        self.assertEqual(body, before)
+
+
+class ReadersTest(unittest.TestCase):
+    """Every request that leaves for Google goes through one of the two readers."""
+
+    def sent(self, reader, method: str) -> dict:
+        app = Mock(analytics=AnalyticsConfig("1", stream="42"))
+        with (
+            patch.object(analytics, "build") as build_client,
+            patch.object(analytics, "service_account_credentials"),
+        ):
+            ask = getattr(build_client.return_value.properties.return_value, method)
+            ask.return_value.execute.return_value = {}
+            self.assertEqual(reader(app)({"limit": "1"}), [])
+        return ask.call_args.kwargs["body"]
+
+    def test_reports_and_funnels_ask_for_real_users_only(self):
+        expected = analytics.real_users({"limit": "1"}, "42")
+        self.assertEqual(self.sent(analytics.reader, "runReport"), expected)
+        self.assertEqual(
+            self.sent(analytics.funnel_reader, "runFunnelReport"), expected
+        )
 
 
 class FirstDaysTest(unittest.TestCase):

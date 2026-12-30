@@ -523,6 +523,14 @@ class QueryTest(unittest.TestCase):
             r"event_name NOT IN UNNEST\(@background\)",
         )
 
+    def test_emulators_are_dropped_as_the_events_are_read(self):
+        body = self.body()
+        self.assertIn(
+            "NOT STARTS_WITH(IFNULL(device.mobile_os_hardware_model, ''), @emulator)",
+            parts(body["query"])["events"],
+        )
+        self.assertEqual(query_values(body)["emulator"], "sdk_")
+
     def test_only_the_asked_day_tables_are_read(self):
         self.assertRegex(
             parts(self.body()["query"])["events"],
@@ -587,8 +595,11 @@ class QueryTest(unittest.TestCase):
             " PARSE_DATE('%Y%m%d', first_day), DAY ) AS back_day, seconds, steps"
             " FROM per_user",
         )
+        emulator = "IFNULL(device.mobile_os_hardware_model, '')"
+        self.assertEqual(self.body()["query"].count(emulator), 1)
+        rest = self.body()["query"].replace(emulator, "")
         for field in ("device", "geo", "user_id", "user_properties", "platform"):
-            self.assertNotRegex(self.body()["query"], rf"\b{field}\b")
+            self.assertNotRegex(rest, rf"\b{field}\b")
 
     def test_selects_no_id_device_country_or_time(self):
         selected = self.body()["query"].rsplit("SELECT", 1)[1].split("FROM")[0]
